@@ -1,0 +1,78 @@
+package scoop.hmos
+
+import scoop.cli.*
+import scoop.collections.*
+import scoop.text.*
+
+struct Run(
+    @CliArgument(position = 0L, valueName = "INPUT", help = "Member directory or Cone.toml")
+    val input: String?,
+    @CliOption(
+        names = ["--project-dir"],
+        valueName = "PATH",
+        help = "Host directory relative to the member",
+        defaultText = "hmos"
+    )
+    val projectDir: String = "hmos",
+    @CliOption(names = ["--profile"], help = "Hvigor build mode", defaultText = "debug")
+    val profile: Profile = Profile.debug,
+    @CliFlag(
+        names = ["--no-sign"],
+        help = "Produce an unsigned HAP without modifying signing settings"
+    )
+    val noSign: Boolean = false,
+    @CliOption(
+        names = ["--device"],
+        valueName = "ID",
+        help = "HDC target ID (optional for one online device)"
+    )
+    val device: String?
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<Run>"])
+    companion object : CliArguments<Run>
+
+    fun execute() {
+        val product = Build(input, projectDir, profile, noSign).execute()
+        val id = chooseDevice(tool(product.hdc, ["list", "targets"]).output(), device)
+        val install = tool(product.hdc, ["-t", id, "install", "-r", product.hap.decodeUtf8()])
+            .output()
+        checkInstall(install)
+        print(install)
+        val launch = "aa start -b " +
+            shellQuote(product.bundle) +
+            " -a " +
+            shellQuote(product.ability)
+        val result = tool(product.hdc, ["-t", id, "shell", launch]).output()
+        if (!result.lowercaseAscii().contains("start ability successfully"))
+            fail("HDC application launch failed:\n" + result)
+        println(f"Started ${product.bundle} on ${id} (${product.hap.display()})")
+    }
+}
+
+fun chooseDevice(output: String, requested: String?): String {
+    val devices = output.lines().map { it.trim() }.filter { it != "" && it != "[Empty]" }
+    if (requested != None) {
+        if (requested!! !in devices)
+            fail(
+                "HDC device '" +
+                    requested!! +
+                    "' is not online, devices: " +
+                    devices.joinToString(", ")
+            )
+        return requested!!
+    }
+    if (devices.size != 1L)
+        fail(
+            "expected one online HDC device, use --device to select from: " +
+                devices.joinToString(", ")
+        )
+    return devices[0L]
+}
+
+// Only the command interpreted by the device shell needs shell quoting.
+fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+fun checkInstall(output: String) {
+    if (!output.lowercaseAscii().contains("install bundle successfully"))
+        fail("HDC installation failed:\n" + output)
+}

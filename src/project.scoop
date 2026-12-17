@@ -1,0 +1,114 @@
+package scoop.hmos
+
+import scoop.cli.*
+import scoop.compiler.*
+import scoop.json.*
+import scoop.platform.fs.*
+import scoop.text.*
+
+enum Template {
+    counter, ui
+}
+
+struct New(
+    @CliArgument(position = 0L, valueName = "PATH", help = "New project directory", required = true)
+    val path: String,
+    @CliOption(names = ["--group"], required = true, valueName = "GROUP", help = "Cone group")
+    val group: String,
+    @CliOption(names = ["--name"], valueName = "NAME", help = "Cone name (default: directory name)")
+    val name: String?,
+    @CliOption(
+        names = ["--bundle-id"],
+        valueName = "ID",
+        help = "HarmonyOS bundleName (default: <group>.<name>)"
+    )
+    val bundleId: String?,
+    @CliOption(
+        names = ["--template"],
+        help = "ArkTS counter or Scoop UI in an XComponent",
+        defaultText = "counter"
+    )
+    val template: Template = Template.counter
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<New>"])
+    companion object : CliArguments<New>
+}
+
+fun validBundle(value: String): Boolean {
+    if (value.byteLength !in 7L..127L || !value.contains(".")) return false
+    for (part in value.split('.')) {
+        if (part == "" || !asciiLetter(part.getCharAt(0L))) return false
+        for (c in part) {
+            if (!asciiLetter(c) && c !in '0'..'9' && c != '_') return false
+        }
+    }
+    return true
+}
+
+fun create(options: New): Path {
+    val directory = absolute(options.path)
+    val name = options.name ?: directory.fileName?.decodeUtf8() ?: fail("supply --name")
+    val group = options.group
+    val packageId = packageName(group, name)
+    val bundle = options.bundleId ?: group + "." + name
+    if (!validBundle(bundle))
+        fail(
+            "invalid HarmonyOS bundleName '" +
+                bundle +
+                "', use --bundle-id with 7–127 ASCII letters, " +
+                "digits, underscores and dots. Each segment starts with a letter"
+        )
+    val ui = options.template == Template.ui
+    val sources = if (ui) includeDir("../templates/ui") else includeDir("../templates/counter")
+    val manifest = includeStr("../templates/Cone.toml.in")
+        .replace("__GROUP__", group)
+        .replace("__NAME__", name) +
+        if (ui) includeStr("../templates/ui-dependencies.toml.inc") else ""
+    val permissions = if (ui)
+        "[\n      {\n        \"name\": \"ohos.permission.VIBRATE\"\n      }\n    ]"
+    else
+        "[]"
+    publishProject(directory) { root ->
+        root.child("Cone.toml").writeNew(manifest)
+        for (file in includeDir("../templates/common").files) {
+            val relative = if (file.path == "gitignore.in") ".gitignore" else file.path
+            val text = String
+                .fromUtf8(file.bytes)
+                .replace("__GROUP__", group)
+                .replace("__NAME__", name)
+                .replace("__STL__", if (ui) "c++_shared" else "none")
+                .replace("__PERMISSIONS__", permissions)
+                .replace("__BUNDLE_ID__", bundle)
+            root.child(relative).writeNew(text)
+        }
+        for (file in sources.files) {
+            val content = String.fromUtf8(file.bytes).replace("__PACKAGE__", packageId)
+            root.child(file.path.removeSuffix(".in")).writeNew(content)
+        }
+        root.child("hmos/scoop.local.json").writeNew(currentSettings())
+        generate(Member(root.child("Cone.toml"), root.child("hmos")))
+    }
+    return directory.child("hmos")
+}
+
+fun generate(member: Member): Path {
+    val directory = member.directory
+    for (
+        name in [
+            "build-profile.json5",
+            "AppScope/app.json5",
+            "entry/hvigorfile.ts",
+            "entry/src/main/module.json5",
+            "entry/src/main/cpp/AppApi.h",
+            "entry/src/main/cpp/CMakeLists.txt"
+        ]
+    ) {
+        val file = directory.child(name)
+        if (!file.isFile()) fail("missing HarmonyOS host input " + file.display())
+    }
+    val relative = relativeManifest(member.manifest, directory)
+    val script = includeStr("../templates/scoop.generated.ts")
+        .replace("__CONE_MANIFEST_JSON__", Json.encodeToString(relative))
+    directory.child("scoop.generated.ts").update(script)
+    return directory
+}

@@ -1,0 +1,41 @@
+package scoop.hmos
+
+import scoop.test.*
+
+@Test
+private class DeviceTests {
+    @Test
+    fun `only unambiguous online HDC devices can be selected`() {
+        assertEquals("127.0.0.1:5555", chooseDevice("  127.0.0.1:5555\r\n", None))
+        assertEquals("second", chooseDevice("first\nsecond\n", Some("second")))
+        assertFailsWith<ToolError> { chooseDevice("[Empty]\n", None) }
+        assertFailsWith<ToolError> { chooseDevice("first\nsecond\n", None) }
+        assertFailsWith<ToolError> { chooseDevice("first\n", Some("other")) }
+    }
+
+    @Test
+    fun `HDC status text and remote shell quoting`() {
+        checkInstall("[Info]Install bundle successfully.\r\n")
+        assertFailsWith<ToolError> { checkInstall("[Fail]failed to install bundle\n") }
+        assertEquals("'App'\\''s Ability'", shellQuote("App's Ability"))
+    }
+
+    @Test
+    fun `the product must come from a complete Hvigor record`() {
+        val product = readProduct(
+            "SCOOP_HMOS_PRODUCT={\"hap\":\"app name.hap\",\"hdc\":\"hdc\",\"bundle\":\"dev.example.app\",\"ability\":\"EntryAbility\"}\r\n"
+        )
+        assertEquals("app name.hap", product.hap.display())
+        assertEquals("dev.example.app", product.bundle)
+        assertEquals("EntryAbility", product.ability)
+        assertFailsWith<ToolError> { readProduct("SCOOP_HMOS_PRODUCT={}") }
+        assertFailsWith<ToolError> { readProduct("") }
+    }
+
+    @Test
+    fun `the library hook rejects unsupported ABIs before invoking Scoop`() {
+        val args = Library("Cone.toml", ".", "entry", "native", Profile.debug, "x86_64")
+        val error = assertFailsWith<ToolError> { args.execute() }
+        assertEquals(Some("HarmonyOS target requires arm64-v8a, got x86_64"), error.message)
+    }
+}

@@ -1,0 +1,91 @@
+package scoop.hmos
+
+import scoop.json.*
+import scoop.platform.fs.*
+import scoop.test.*
+import scoop.text.*
+
+@Test
+private class ProjectTests {
+    @Test
+    fun `bundleName follows HarmonyOS segment and length rules`() {
+        for (id in ["dev.example.app", "com.example.My_App2", "aa.bbbb"])
+            assertTrue(validBundle(id))
+        for (
+            id in [
+                "app",
+                "a.b",
+                "dev.example.my-app",
+                "dev..app",
+                "dev.3app.test",
+                "dev.鸿蒙.app",
+                "dev.example."
+            ]
+        )
+            assertFalse(validBundle(id))
+        val limit = "dev." + "a".repeat(123L)
+        assertTrue(validBundle(limit))
+        assertFalse(validBundle(limit + "a"))
+        withProjectRoot { root ->
+            val path = root.child("my-counter")
+            val options = New(path.decodeUtf8(), "dev.example", None, None)
+            val error = assertFailsWith<ToolError> { create(options) }
+            assertTrue(error.message!!.contains("--bundle-id"))
+            assertFalse(path.exists())
+            create(options.{bundleId: Some("dev.example.counter")})
+            assertTrue(path.child("Cone.toml").isFile())
+        }
+    }
+
+    @Test
+    fun `the two templates use the appropriate native bridge and permissions`() {
+        withProjectRoot { root ->
+            for (ui in [false, true]) {
+                val template = if (ui) Template.ui else Template.counter
+                val path = root.child(if (ui) "UI 示例" else "Counter 示例")
+                val options = New(path.decodeUtf8(), "dev.example", Some("counter"), None, template)
+                val hmos = create(options)
+                val manifest = path.child("Cone.toml").readText()
+                assertTrue(manifest.contains("kind = \"native-app\""))
+                assertEquals(ui, manifest.contains("scoop.ui.style.shadcn"))
+                assertFalse(path.child("Cone.lock").exists())
+                assertTrue(
+                    path.child("src/app.scoop").readText().contains("package `dev`.`example`")
+                )
+                assertEquals(ui, path.child("src/host.scoop").isFile())
+                val entry = hmos.child("entry/src/main")
+                assertEquals(ui, entry.child("ets/HostWindow.ets").isFile())
+                assertTrue(entry.child("cpp/bridge.cpp").isFile())
+                val module = Json.parse(entry.child("module.json5").readText()).field("module")
+                val permissions = module.field("requestPermissions")
+                assertEquals(if (ui) 1L else 0L, permissions.size)
+                if (ui)
+                    assertEquals(
+                        "ohos.permission.VIBRATE",
+                        permissions[0L].field("name").asString()
+                    )
+                val stl = if (ui) "c++_shared" else "none"
+                assertTrue(
+                    hmos.child("entry/build-profile.json5").readText().contains("-DOHOS_STL=" + stl)
+                )
+                val generated = hmos.child("scoop.generated.ts")
+                assertFalse(generated.readText().contains(root.decodeUtf8()))
+                assertTrue(generated.readText().contains("hvigor-library"))
+                val modified = generated.metadata().modifiedAt
+                val source = path.child("src/app.scoop")
+                source.writeText("user edit")
+                val host = hmos.child("entry/hvigorfile.ts")
+                host.writeText("my plugin")
+                val member = resolveMember(Some(path.decodeUtf8()), "hmos")
+                generate(member)
+                assertEquals(modified, generated.metadata().modifiedAt)
+                generated.writeText("outdated")
+                generate(member)
+                assertTrue(generated.readText().contains("hvigor-library"))
+                assertFailsWith<ToolError> { create(options) }
+                assertEquals("user edit", source.readText())
+                assertEquals("my plugin", host.readText())
+            }
+        }
+    }
+}

@@ -1,0 +1,52 @@
+package scoop.hmos
+
+import scoop.json.*
+import scoop.map
+import scoop.orElse
+import scoop.platform.env.executablePath
+import scoop.platform.fs.*
+
+private fun JsonObjectBuilder.addPath(key: String, path: Path?) {
+    if (path != None) add(key, JsonValue.fromString(path!!.decodeUtf8()))
+}
+
+fun currentSettings(): String = Json
+    .stringify(
+        jsonObject {
+            addPath("scoopExecutable", Some(driver()))
+            addPath("scoopSysroot", envPath("SCOOP_SYSROOT"))
+            addPath(
+                "scoopHmosExecutable",
+                Some(envPath("SCOOP_HMOS_EXECUTABLE") ?: executablePath())
+            )
+            addPath("commandLineTools", envPath("SCOOP_HMOS_HOME"))
+            addPath("llvmPrefix", envPath("LLVM_SYS_221_PREFIX"))
+        }
+    )
+
+struct Local(
+    val scoop: Path?,
+    val sysroot: Path?,
+    val hmos: Path?,
+    val tools: Path?,
+    val llvm: Path?
+)
+
+private fun JsonValue.setting(key: String, variable: String): Path? = envPath(variable)
+    .orElse { this[key].map { Path.fromString(it.asString()) } }
+
+fun loadSettings(directory: Path): Local {
+    val file = directory.child("scoop.local.json")
+    try {
+        val config = if (file.exists()) Json.parse(file.readText()) else jsonObject {}
+        return Local(
+            config.setting("scoopExecutable", "SCOOP_EXECUTABLE"),
+            config.setting("scoopSysroot", "SCOOP_SYSROOT"),
+            config.setting("scoopHmosExecutable", "SCOOP_HMOS_EXECUTABLE"),
+            config.setting("commandLineTools", "SCOOP_HMOS_HOME"),
+            config.setting("llvmPrefix", "LLVM_SYS_221_PREFIX")
+        )
+    } catch (error: Exception) {
+        fail("read " + file.display() + ": " + (error.message ?: "invalid local configuration"))
+    }
+}

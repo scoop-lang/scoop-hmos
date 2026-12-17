@@ -1,0 +1,141 @@
+package scoop.hmos
+
+import scoop.cli.*
+import scoop.collections.*
+import scoop.json.*
+import scoop.platform.env.*
+import scoop.platform.fs.*
+import scoop.platform.process.*
+import scoop.platform.system.*
+import scoop.text.*
+
+enum Profile {
+    debug, release
+    fun label(): String = if (this == Profile.release) "release" else "debug"
+}
+
+struct Build(
+    @CliArgument(position = 0L, valueName = "INPUT", help = "Member directory or Cone.toml")
+    val input: String?,
+    @CliOption(
+        names = ["--project-dir"],
+        valueName = "PATH",
+        help = "Host directory relative to the member",
+        defaultText = "hmos"
+    )
+    val projectDir: String = "hmos",
+    @CliOption(names = ["--profile"], help = "Hvigor build mode", defaultText = "debug")
+    val profile: Profile = Profile.debug,
+    @CliFlag(
+        names = ["--no-sign"],
+        help = "Produce an unsigned HAP without modifying signing settings"
+    )
+    val noSign: Boolean = false
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<Build>"])
+    companion object : CliArguments<Build>
+
+    fun execute(): Product {
+        val directory = generate(resolveMember(input, projectDir))
+        val local = loadSettings(directory)
+        val home = local.tools ?:
+            fail(
+                "set SCOOP_HMOS_HOME or commandLineTools in hmos/scoop.local.json to the HarmonyOS Command Line Tools directory"
+            )
+        val sdk = SdkTools(home, directory)
+        sdk.command(["ohpm/bin/pm-cli.js", "install", "--all"]).execute()
+        val hvigor = sdk
+            .command(
+                [
+                    "hvigor/bin/hvigorw.js",
+                    "--mode",
+                    "module",
+                    "-p",
+                    "product=default",
+                    "-p",
+                    "module=entry@default",
+                    "-p",
+                    "buildMode=" + profile.label()
+                ]
+            )
+            .copy {
+                val skip = OsString.fromString("SCOOP_HMOS_NO_SIGN")
+                if (this @Build.noSign) {
+                    arg(OsString.fromString("-p"))
+                    arg(OsString.fromString("enableSignTask=false"))
+                    env(skip, OsString.fromString("1"))
+                } else
+                    removeEnv(skip)
+                val self = local.hmos ?: executablePath()
+                env(OsString.fromString("SCOOP_HMOS_EXECUTABLE"), self.toOsString())
+                arg(OsString.fromString("assembleHap"))
+                arg(OsString.fromString("--no-daemon"))
+            }
+        val product = readProduct(hvigor.output())
+        if (!product.hap.isFile()) fail("Hvigor did not produce " + product.hap.display())
+        return product
+    }
+}
+
+private class SdkTools(val home: Path, val directory: Path) {
+    val node = existing(["tool/node/bin/node", "tool/node/node.exe", "tool/node/bin/node.exe"])
+    val java = envPath("JAVA_HOME") ?:
+        existing(["tool/jre.app/Contents/Home", "tool/jre", "tool/jbr"])
+    val sdk = envPath("DEVECO_SDK_HOME") ?: home.child("sdk")
+
+    private fun existing(paths: Array<String>): Path {
+        for (name in paths) {
+            val file = home.child(name)
+            if (file.exists()) return file
+        }
+        fail(
+            "missing HarmonyOS host tool under " +
+                home.display() +
+                " (expected " +
+                paths.joinToString(" or ") +
+                ")"
+        )
+    }
+
+    fun command(values: Array<String>): Command {
+        val separator = if (operatingSystem == OperatingSystem.Windows) ";" else ":"
+        val dirs = [node.parent!!, java.child("bin"), home.child("ohpm/bin")]
+        val prefix = dirs.joinToString(separator) { it.decodeUtf8() }
+        val path = prefix + separator + (environmentVariable("PATH")?.decodeUtf8() ?: "")
+        val args = Array<String>(values.size) {
+            if (it == 0L) home.child(values[it]).decodeUtf8() else values[it]
+        }
+        return tool(node, args) {
+            workingDirectory = this @SdkTools.directory
+            env(OsString.fromString("JAVA_HOME"), this @SdkTools.java.toOsString())
+            env(OsString.fromString("DEVECO_SDK_HOME"), this @SdkTools.sdk.toOsString())
+            env(OsString.fromString("PATH"), OsString.fromString(path))
+        }
+    }
+}
+
+struct Product(val hap: Path, val hdc: Path, val bundle: String, val ability: String)
+
+fun readProduct(output: String): Product {
+    val marker = "SCOOP_HMOS_PRODUCT="
+    var record: String? = None
+    for (line in output.removeSuffix("\n").lines()) {
+        if (line.startsWith(marker)) {
+            if (record == None) record = Some(line.removePrefix(marker))
+        } else
+            println(line)
+    }
+    val text = record ?:
+        fail("Hvigor did not report the HAP, check entry/hvigorfile.ts uses scoopPlugin()")
+    try {
+        val data = Json.parse(text)
+        return Product(
+            Path.fromString(data.field("hap").asString()),
+            Path.fromString(data.field("hdc").asString()), data.field("bundle").asString(), data
+                .field("ability")
+                .asString()
+        )
+    } catch (error: Exception) {
+        fail("read Hvigor product: " + (error.message ?: "invalid record"))
+    }
+}

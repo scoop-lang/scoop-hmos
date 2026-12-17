@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "__BUNDLE_ID__",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name",
+    "vendor": "__GROUP__",
+    "versionCode": 1000000,
+    "versionName": "0.1.0"
+  }
+}

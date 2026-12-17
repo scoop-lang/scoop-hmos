@@ -1,0 +1,106 @@
+package scoop.hmos
+
+import scoop.cli.*
+import scoop.platform.system.*
+
+struct Generate(
+    @CliArgument(position = 0L, valueName = "INPUT", help = "Member directory or Cone.toml")
+    val input: String?,
+    @CliOption(
+        names = ["--project-dir"],
+        valueName = "PATH",
+        help = "Host directory relative to the member",
+        defaultText = "hmos"
+    )
+    val projectDir: String = "hmos"
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<Generate>"])
+    companion object : CliArguments<Generate>
+}
+
+fun usageError(message: String): Nothing = throw CliParseException("", message)
+
+private fun <T> parse(
+    argv: Array<String>,
+    summary: String,
+    model: CliArguments<T>,
+    execute: (T) -> Unit
+) {
+    val parser = CliParser(CliConfig("scoop-hmos " + argv[0L], summary), model)
+    val action = try {
+        parser.parseCommandLine(argv)
+    } catch (error: CliParseException) {
+        eprint(parser.help())
+        throw error
+    }
+    when (action) {
+        case CliResult.HelpRequested -> print(parser.help())
+        case CliResult.Parsed(val options) -> execute(options)
+    }
+}
+
+private const val overview = "Create and build Scoop HarmonyOS applications\n\n" +
+    "Usage: scoop-hmos <COMMAND>\n\n" +
+    "Commands:\n" +
+    "  new       Create a native-app Cone and HarmonyOS project\n" +
+    "  generate  Update the Hvigor integration\n" +
+    "  build     Build the application and print the HAP path\n" +
+    "  run       Build, install and launch the application\n" +
+    "  help      Show help for a command\n\n" +
+    "Options:\n  -h, --help     Show help\n  -V, --version  Show version\n"
+
+private fun dispatch(argv: Array<String>) {
+    when (argv[0L]) {
+        "new" ->
+            parse(argv, "Create a native-app Cone and HarmonyOS host", New.Companion) {
+                println(create(it).display())
+            }
+        "generate" ->
+            parse(argv, "Update Scoop integration in a HarmonyOS project", Generate.Companion) {
+                println(generate(resolveMember(it.input, it.projectDir)).display())
+            }
+        "build" ->
+            parse(argv, "Build the HarmonyOS project and print the HAP path", Build.Companion) {
+                println(it.execute().hap.display())
+            }
+        "run" -> parse(argv, "Build, install and launch with HDC", Run.Companion) { it.execute() }
+        "hvigor-library" ->
+            parse(argv, "Build the Scoop shared library for Hvigor", Library.Companion) {
+                it.execute()
+            }
+        else -> usageError("unknown command " + argv[0L])
+    }
+}
+
+fun main(args: Array<String>): Int {
+    try {
+        if (args.size < 2L) {
+            eprint(overview)
+            return 2
+        }
+        when (args[1L]) {
+            "-h", "--help" -> print(overview)
+            "-V", "--version" -> println("scoop hmos 0.1.0")
+
+            "help" -> {
+                if (args.size == 2L)
+                    print(overview)
+                else if (args.size == 3L)
+                    dispatch([args[2L], "--help"])
+                else
+                    usageError("expected help [COMMAND]")
+            }
+
+            else -> {
+                dispatch(Array<String>(args.size - 1L) { args[it + 1L] })
+            }
+        }
+        return 0
+    } catch (error: CliParseException) {
+        eprintln("scoop-hmos: " + (error.message ?: "invalid arguments"))
+        return 2
+    } catch (error: Exception) {
+        eprintln("scoop-hmos: " + (error.message ?: "command failed"))
+        return 1
+    }
+}

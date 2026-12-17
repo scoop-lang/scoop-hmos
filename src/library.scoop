@@ -1,0 +1,56 @@
+package scoop.hmos
+
+import scoop.cli.*
+import scoop.platform.fs.*
+import scoop.platform.system.*
+
+struct Library(
+    @CliOption(names = ["--manifest"], required = true) val manifest: String,
+    @CliOption(names = ["--project-dir"], required = true) val projectDir: String,
+    @CliOption(names = ["--module-dir"], required = true) val moduleDir: String,
+    @CliOption(names = ["--native-sysroot"], required = true) val nativeSysroot: String,
+    @CliOption(names = ["--profile"], required = true) val profile: Profile,
+    @CliOption(names = ["--abi"], required = true) val abi: String
+) {
+    @GenerateWith("scoop.cli", ["CliArguments<Library>"])
+    companion object : CliArguments<Library>
+
+    fun execute() {
+        if (abi != "arm64-v8a") fail("HarmonyOS target requires arm64-v8a, got " + abi)
+        val local = loadSettings(Path.fromString(projectDir))
+        val scoop = local.scoop ?: driver()
+        val module = Path.fromString(moduleDir)
+        val buildDir = module.child(".scoop/" + profile.label())
+        val output = module.child("libs/arm64-v8a/libscoop_app.so")
+        tool(
+            scoop,
+            [
+                "build",
+                manifest,
+                "--target",
+                "aarch64-unknown-linux-ohos",
+                "--profile",
+                profile.label(),
+                "--native-sysroot",
+                nativeSysroot,
+                "--target-dir",
+                buildDir.decodeUtf8(),
+                "--soname",
+                "libscoop_app.so",
+                "-o",
+                output.decodeUtf8()
+            ]
+        ) {
+            if (local.sysroot != None)
+                env(OsString.fromString("SCOOP_SYSROOT"), local.sysroot!!.toOsString())
+            if (local.llvm != None)
+                env(OsString.fromString("LLVM_SYS_221_PREFIX"), local.llvm!!.toOsString())
+        }
+            .execute()
+        val root = local.sysroot ?: (scoop.parent ?: scoop).parent ?: scoop
+        val packaged = root.child("share/scoop/include/scoop_app.h")
+        val header = if (packaged.isFile()) packaged else root.child("include/scoop_app.h")
+        if (!header.isFile()) fail("missing public native-app header " + header.display())
+        module.child(".scoop/include/scoop_app.h").update(header.readText())
+    }
+}
