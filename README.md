@@ -88,3 +88,18 @@ scoop pm package . --check
 ```
 
 Cone 测试使用真实 PM。Python 测试在 macOS 和 Linux 用本地子进程模拟 SDK 及 HDC，检查参数、失败退出和安装顺序。实际打包与设备运行使用前面的 `build` 和 `run` 命令。
+
+## CI 与发布
+
+推送到 `main` 或提交 PR 时，[CI](.github/workflows/ci.yml) 使用最新正式提供的 Scoop 工具链检查格式、编译、运行测试并验证源码包。在 Linux、macOS 和 Windows 上运行 Cone 测试，并用新编译的 `scoop-hmos` 生成和更新两种模板。Linux 与 macOS 还会用模拟工具检查 OHPM、Hvigor 和 HDC 的调用。
+
+[Release](.github/workflows/release.yml) 复用 CI，校验标签与 `Cone.toml` 的组、包名及版本一致，并使用同一次构建的 `registry-candidate` 发布到 Scoop Registry。
+
+1. 在 [Actions 的 Release 页面](https://github.com/scoop-lang/scoop-hmos/actions/workflows/release.yml) 选择分支并手动输入 `scoop/scoop-hmos/v0.1.0` 这样的标签。手动运行只在模拟 S3 中预演上传和重试，不写入 R2。
+2. 确认 [Actions 变量](https://github.com/scoop-lang/scoop-hmos/settings/variables/actions) 中的 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 指向 Registry，并在 [Actions secrets](https://github.com/scoop-lang/scoop-hmos/settings/secrets/actions) 中填写 `R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。空值或 `REPLACE_ME` 会阻止发布。
+3. 仅在准备正式发布时，给验证过的提交打上与清单匹配的标签并推送。推送标签会触发实际上传，更新包索引和搜索目录。
+
+```sh
+git tag scoop/scoop-hmos/v0.1.0
+git push origin refs/tags/scoop/scoop-hmos/v0.1.0
+```

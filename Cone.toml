@@ -6,6 +6,10 @@ name = "scoop-hmos"
 version = "0.1.0"
 kind = "executable"
 license = "MIT OR Apache-2.0"
+authors = [{ name = "Scoop contributors", url = "https://github.com/scoop-lang" }]
+repository = "https://github.com/scoop-lang/scoop-hmos"
+homepage = "https://scoop-lang.org/"
+keywords = ["harmonyos", "hvigor", "cli", "scoop"]
 description = "创建、构建和运行 Scoop HarmonyOS 应用，集成 Hvigor 和 HDC"
 categories = ["tools"]
 readme = "README.md"
