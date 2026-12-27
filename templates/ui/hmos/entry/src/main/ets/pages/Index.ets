@@ -3,6 +3,32 @@ import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import { HostWindow } from '../HostWindow';
 import { HostServices, readField } from '../HostServices';
 
+// ArkUI's runtime values differ from the declaration order. HarmonyMouseInput
+// uses stable action codes and zero-based button indices on every SDK.
+function mouseAction(action: MouseAction): number {
+  switch (action) {
+    case MouseAction.Press: return 0;
+    case MouseAction.Release: return 1;
+    case MouseAction.Move: return 2;
+    case MouseAction.ENTER_WINDOW: return 4;
+    case MouseAction.LEAVE_WINDOW: return 5;
+    case MouseAction.Hover: return 3;
+    case MouseAction.CANCEL: return 13;
+    default: return -1;
+  }
+}
+
+function mouseButton(button: MouseButton): number {
+  switch (button) {
+    case MouseButton.Left: return 0;
+    case MouseButton.Right: return 1;
+    case MouseButton.Middle: return 2;
+    case MouseButton.Back: return 3;
+    case MouseButton.Forward: return 4;
+    default: return -1;
+  }
+}
+
 @Entry
 @Component
 struct Index {
@@ -99,6 +125,23 @@ struct Index {
       (event.getModifierKeyState(['Alt']) ? 4 : 0);
   }
 
+  private handleMouse(event: MouseEvent): void {
+    if (!this.services || this.failure.length > 0) { return; }
+    const action = mouseAction(event.action);
+    const button = mouseButton(event.button);
+    if (action < 0 || (action <= 1 && button < 0)) { return; }
+    bridge.mouse(action, button, event.x, event.y, 0, 0, this.modifiers(event));
+  }
+
+  private handleAxis(event: AxisEvent): void {
+    if (!this.services || this.failure.length > 0) { return; }
+    const dx = event.getHorizontalAxisValue();
+    const dy = event.getVerticalAxisValue();
+    if (dx !== 0 || dy !== 0) {
+      bridge.mouse(6, -1, event.x, event.y, -dx, -dy, this.modifiers(event));
+    }
+  }
+
   private handleKey(event: KeyEvent): void {
     if (event.keyCode === KeyCode.KEYCODE_BACK) { return; }
     const flags = (event.getModifierKeyState?.(['Ctrl']) ? 1 : 0) |
@@ -128,18 +171,6 @@ struct Index {
           return false;
         })
         .onLoad(() => { this.connect(); })
-        .onMouse((event: MouseEvent) => {
-          if ((event.action === MouseAction.Press || event.action === MouseAction.Release) &&
-              event.button === MouseButton.None) { return; }
-          bridge.mouse(event.action, event.button, event.x, event.y, 0, 0, this.modifiers(event));
-        })
-        .onAxisEvent((event: AxisEvent) => {
-          const dx = event.getHorizontalAxisValue();
-          const dy = event.getVerticalAxisValue();
-          if (dx !== 0 || dy !== 0) {
-            bridge.mouse(6, MouseButton.None, event.x, event.y, -dx, -dy, this.modifiers(event));
-          }
-        })
         .onAreaChange((_, area) => { this.host?.layout(area); })
         .onDestroy(() => { this.disconnect(); })
       // Place the native menu at the requested content anchor without intercepting input.
@@ -155,6 +186,10 @@ struct Index {
         }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor('#F7F8FB')
       }
     }.width('100%').height('100%')
+      // A native-library XComponent can bypass its ArkTS mouse handlers.
+      // This parent shares its origin and size, so x and y stay local in vp.
+      .onMouse((event: MouseEvent) => { this.handleMouse(event); })
+      .onAxisEvent((event: AxisEvent) => { this.handleAxis(event); })
       .onKeyEvent((event: KeyEvent) => { this.handleKey(event); })
   }
 }

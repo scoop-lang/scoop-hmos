@@ -11,7 +11,8 @@ export async function printPdf(context: common.UIAbilityContext, pdf: ArrayBuffe
     fs.unlink(path).catch(() => {}).then(() => fs.rmdir(directory)).catch(() => {});
   };
   try {
-    directory = await fs.mkdtemp(context.cacheDir + '/scoop-print-');
+    // HarmonyOS replaces a trailing XXXXXX in the template in place.
+    directory = await fs.mkdtemp(context.cacheDir + '/scoop-print-XXXXXX');
     path = directory + '/document.pdf';
     const file = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
     try {

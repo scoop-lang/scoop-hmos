@@ -13,6 +13,41 @@ const source = ['HostPrint.ets', 'HostServices.ets']
   .join('\n').replace(/^import .+;$/gm, '').replace(/^export /gm, '');
 const script = stripTypeScriptTypes(source) + '\nHostServices';
 
+test('the parent sends local pointer events with stable action and button codes', () => {
+  const page = readFileSync(new URL('pages/Index.ets', directory), 'utf8');
+  // Native-library XComponents can consume events without invoking their ArkTS
+  // handlers. Only the enclosing Stack receives them on the desktop emulator.
+  const parent = page.slice(page.lastIndexOf("}.width('100%').height('100%')"));
+  assert.match(parent, /\.onMouse\(/);
+  assert.match(parent, /\.onAxisEvent\(/);
+  const mapping = page.slice(page.indexOf('function mouseAction'), page.indexOf('@Entry'));
+  const handlers = page.slice(page.indexOf('private modifiers('), page.indexOf('private handleKey('));
+  const sent = [];
+  // Runtime numbers observed on 2in1 differ from declaration order. Hover is
+  // reserved and currently shares its code with ENTER_WINDOW.
+  const MouseAction = { Press: 1, Release: 2, Move: 3, Hover: 4, ENTER_WINDOW: 4, LEAVE_WINDOW: 5, CANCEL: 13 };
+  const MouseButton = { None: 0, Left: 1, Right: 2, Middle: 4, Back: 8, Forward: 16 };
+  const host = runInNewContext(stripTypeScriptTypes(mapping +
+    'class Host { services = true; failure = ""; ' + handlers + '} new Host()'), {
+    MouseAction, MouseButton, bridge: { mouse: (...args) => sent.push(args) },
+  });
+  for (const [button, index] of [[1, 0], [2, 1], [4, 2], [8, 3], [16, 4]]) {
+    for (const action of [1, 2]) {
+      host.handleMouse({ action, button, x: 20.5, y: 30,
+        getModifierKeyState: ([key]) => key === 'Ctrl' || key === 'Shift' });
+      assert.deepEqual(sent.shift(), [action - 1, index, 20.5, 30, 0, 0, 3]);
+    }
+  }
+  for (const [action, expected] of [[3, 2], [4, 4], [5, 5], [13, 13]]) {
+    host.handleMouse({ action, button: 0, x: 21, y: 31 });
+    assert.deepEqual(sent.shift(), [expected, -1, 21, 31, 0, 0, -1]);
+  }
+  host.handleMouse({ action: 1, button: 0 });
+  host.handleMouse({ action: 99, button: 1 });
+  host.handleAxis({ x: 10, y: 11, getHorizontalAxisValue: () => 2, getVerticalAxisValue: () => -4 });
+  assert.deepEqual(sent, [[6, -1, 10, 11, -2, 4, -1]]);
+});
+
 function fixture(overrides) {
   const replies = [], menus = [], pending = [], failures = [];
   const Services = runInNewContext(script, {
@@ -107,7 +142,10 @@ test('system preview owns its file until completion and error details stay priva
   const events = {}, deleted = [];
   const fs = {
     OpenMode: { CREATE: 1, WRITE_ONLY: 2 },
-    async mkdtemp() { return '/cache/job'; },
+    async mkdtemp(template) {
+      assert.equal(template, '/cache/scoop-print-XXXXXX');
+      return '/cache/job';
+    },
     async open() { return { fd: 8 }; },
     async write(fd, data) { return data.byteLength; },
     async close() {},

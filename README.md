@@ -93,7 +93,8 @@ scoop hmos build notes --profile release --no-sign
 
 - `AppScene()` 在连接时创建。提供 `content` 作为 `ApplicationHandler`（示例使用 `UiHost`），实现 `configure(language: String, dark: Boolean, rtl: Boolean)` 处理配置变化，在 `close()` 中关闭 UI、字体等资源。
 - `SceneConnected` 提供系统交付的 `Window`。宿主事先安装服务，随后绑定可替换的原生表面。窗口的实际关闭由 UIAbility 管理。收到 `WindowEvent.CloseRequested` 或 `ApplicationEvent.ExitRequested` 后，应用可确认是否保存。取消时保留窗口，接受时调用 `active.requestExit()`。
-- ArkUI 转发鼠标、轴和键盘事件。Ctrl 加字母或数字在输入法前处理，其余按键由输入法先处理。不要在应用内再合成触摸鼠标事件或重复提交键盘文本。
+- 与 XComponent 同尺寸、同原点的外层 Stack 接收鼠标和滚轮事件。原生 XComponent 可能跳过自身的 ArkTS 鼠标回调。宿主按 ArkUI 枚举名称转换动作和按键编号，直接传递组件内的 vp 坐标。迁移已有项目时请同时更新这两个事件绑定和枚举转换函数。
+- Ctrl 加字母或数字在输入法前处理，其余按键由输入法先处理。不要在应用内再合成触摸鼠标事件或重复提交键盘文本。
 - 事件处理已经位于 `attachHarmonyWindow` 管理的异步根中。用 `currentApplicationScope().launch` 启动子任务，并在关闭时取消。嵌套运行 `eventLoop().run` 会导致启动失败。
 - 异步启动、事件循环及清理失败会在页面显示占位提示。使用 `hdc shell hilog -T ScoopScene` 查看阶段、错误类别及可用的系统错误码。宿主不把异常原文、文档数据或文件路径放入公共日志。
 
