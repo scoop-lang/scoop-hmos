@@ -18,14 +18,11 @@
         ],
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "startWindowBackground": "$color:start_window_background",
-        "startWindowIcon": "$media:app_icon"
+        "startWindowIcon": "$media:app_icon"__WINDOW_MODES__
       }
     ],
     "deliveryWithInstall": true,
-    "deviceTypes": [
-      "phone",
-      "tablet"
-    ],
+    "deviceTypes": __DEVICES__,
     "installationFree": false,
     "mainElement": "EntryAbility",
     "name": "entry",

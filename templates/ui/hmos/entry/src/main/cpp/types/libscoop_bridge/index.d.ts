@@ -7,6 +7,13 @@ export interface ViewState {
   left: number;
   bottom: number;
   right: number;
+  extended: boolean;
+  maximized: boolean;
+  fullscreen: boolean;
+  buttonRight: number;
+  buttonTop: number;
+  buttonWidth: number;
+  buttonHeight: number;
   width: number;
   height: number;
   focused: boolean;
@@ -15,7 +22,9 @@ export interface ViewState {
   rtl: boolean;
   language: string;
 }
-export const connect: (context: Object) => void;
+export const connect: (context: Object,
+  service: (kind: number, id: number, payload: string | ArrayBuffer) => void) => void;
+export const reply: (id: number, status: number, result: string) => void;
 export const update: (state: ViewState) => void;
 export const activity: (foreground: boolean) => void;
 export const unbind: () => void;
@@ -23,3 +32,5 @@ export const close: () => void;
 export const key: (code: number, pressed: boolean, unicode: number, flags: number) => void;
 export const keyboard: (state: number, x: number, y: number, width: number, height: number) => void;
 export const keyboardVisible: () => boolean;
+export const mouse: (action: number, button: number, x: number, y: number, dx: number, dy: number, modifiers: number) => void;
+export const requestClose: () => boolean;

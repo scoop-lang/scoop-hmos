@@ -1,6 +1,8 @@
 package __PACKAGE__
 
 import scoop.graphics.Paint
+import scoop.graphics.text.FontCollection
+import scoop.window.*
 import scoop.ui.*
 import scoop.ui.component.*
 import scoop.ui.component.column as makeColumn
@@ -55,4 +57,49 @@ private class Counter(private val model: AppModel, scope: ComponentScope) : Comp
             style { background(Some(Paint(palette.background.background))) }
         }
     }
+}
+
+// Applications own their UI and application events. The host owns the native
+// connection and the async root, and retires this object at scene shutdown.
+internal class AppScene : Closeable {
+    val model = AppModel()
+    val layoutDirection = state(LayoutDirection.Ltr)
+    private val fonts = FontCollection()
+
+    val content = UiHost { ui, active, event ->
+        when (event) {
+            case SceneConnected(val target) -> {
+                context(model.theme) {
+                    ui
+                        .attach(
+                            target, { scope -> SceneRoot(this @AppScene, scope) },
+                            fonts = Some(fonts)
+                        )
+                }
+            }
+
+            case Window(_, WindowEvent.CloseRequested) -> active.requestExit()
+            case ExitRequested(_) -> active.requestExit()
+            else -> Unit
+        }
+    }
+
+    fun configure(language: String, dark: Boolean, rtl: Boolean) {
+        model.configure(language, dark)
+        layoutDirection.value = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    }
+
+    public override fun close() {
+        try {
+            content.close()
+        } finally {
+            fonts.close()
+        }
+    }
+}
+
+private class SceneRoot(private val scene: AppScene, scope: ComponentScope) : Component(scope) {
+    public override fun render(): View = direction(
+        component({ scope -> scene.model.root(scope) }), scene.layoutDirection.value
+    )
 }

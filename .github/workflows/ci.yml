@@ -98,13 +98,20 @@ jobs:
           "$DRIVER" check . --tests --release
           "$DRIVER" test . --release
           "$DRIVER" build . --release -o "$TOOL"
-      - name: Generate both HarmonyOS templates with the built executable
+      - name: Generate all HarmonyOS templates with the built executable
         run: |
-          for template in counter ui; do
+          for template in counter ui desktop; do
             "$TOOL" new "target/$template" --group dev.example --template "$template"
             "$TOOL" generate "target/$template"
             test -s "target/$template/hmos/scoop.generated.ts"
           done
+      - uses: actions/setup-node@v6
+        if: runner.os == 'Linux'
+        with:
+          node-version: '26'
+      - name: Check the ArkUI service lifecycle
+        if: runner.os == 'Linux'
+        run: node --test tests/services.mjs
       - name: Check OHPM, Hvigor and HDC invocations
         if: runner.os != 'Windows'
         run: python tests/cli.py

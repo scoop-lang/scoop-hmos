@@ -1,7 +1,5 @@
 package __PACKAGE__
 
-import scoop.graphics.text.FontCollection
-import scoop.ui.*
 import scoop.window.*
 import scoop.window.asyncio.attachHarmonyWindow
 import scoop.window.hmos.*
@@ -10,7 +8,22 @@ import scoop.window.hmos.*
 private struct HostApi(
     val loop: Ptr<Unit>,
     val environment: Ptr<Unit>,
-    val reportError: FunPtr<(Ptr<UInt8>, Long) -> Unit>
+    val reportError: FunPtr<(Ptr<UInt8>, Long) -> Unit>,
+    val request: FunPtr<(Ptr<Unit>, Int, Int, Ptr<UInt8>, Long) -> Int>
+)
+
+@CLayout
+private struct ServiceReply(val id: Int, val status: Int, val text: Ptr<UInt8>, val length: Long)
+
+@CLayout
+private struct MouseInput(
+    val action: Int,
+    val button: Int,
+    val x: Double,
+    val y: Double,
+    val dx: Double,
+    val dy: Double,
+    val modifiers: Int
 )
 
 @CLayout
@@ -44,7 +57,14 @@ private struct ViewState(
     val reduced: Int,
     val rtl: Int,
     val language: Ptr<UInt8>,
-    val languageLength: Long
+    val languageLength: Long,
+    val extended: Int,
+    val maximized: Int,
+    val fullscreen: Int,
+    val buttonRight: Double,
+    val buttonTop: Double,
+    val buttonWidth: Double,
+    val buttonHeight: Double
 )
 
 @CLayout
@@ -59,15 +79,11 @@ private struct KeyboardInput(
     val height: Double
 )
 
-private class SceneRoot(private val owner: SceneState, scope: ComponentScope) : Component(scope) {
-    public override fun render(): View = direction(
-        component({ scope -> owner.model.root(scope) }), owner.layoutDirection.value
-    )
-}
-
-private class SceneState(private val host: HostApi) {
-    val model = AppModel()
-    val layoutDirection = state(LayoutDirection.Ltr)
+private class SceneState(private val host: HostApi) : ApplicationHandler {
+    private var scene: AppScene? = None
+    private var language = ""
+    private var rtl = false
+    private var ready = false
     private var view = HarmonyViewState(1.0)
     private var binding: Binding? = None
     private var connection: Closeable? = None
@@ -75,12 +91,16 @@ private class SceneState(private val host: HostApi) {
     private var application: HarmonyApplication? = None
     private var closing = false
 
-    fun report(error: Throwable) {
+    // The ABI accepts only this fixed diagnostic vocabulary and numeric OS codes.
+    // Exception messages can contain paths, document data or user input.
+    fun report(error: Throwable, phase: String) {
         val primary = if (error is ResourceUseException) error.primaryFailure else error
-        val message = if (primary is Exception)
-            primary.message ?: "Scoop scene failed"
-        else
-            "Scoop scene failed"
+        val category = if (primary is WindowException)
+            f"window (${primary.nativeCode ?: 0L})"
+        else if (primary is IllegalArgumentException)
+            "invalid argument"
+        else if (primary is IllegalStateException) "invalid state" else "application error"
+        val message = phase + " / " + category
         @Unsafe {
             message
                 .withUtf8Bytes { bytes, length ->
@@ -89,6 +109,34 @@ private class SceneState(private val host: HostApi) {
                     }
                 }
         }
+    }
+
+    private fun request(kind: Int, id: Int, data: Array<Byte>): Boolean {
+        @Unsafe {
+            return data
+                .withDataPointer { bytes, size ->
+                    @Unsafe {
+                        return@withDataPointer host
+                            .request(
+                                host.environment, kind, id, bytes.cast<UInt8>(), size
+                            ) !=
+                            0
+                    }
+                }
+        }
+    }
+
+    public override fun onEvent(active: ActiveApplication, event: ApplicationEvent) {
+        when (event) {
+            case SceneConnected(val target) -> {
+                window = Some(target)
+                active.setHarmonyHostServices { kind, id, data -> request(kind, id, data) }
+                active.setHarmonyFrame(target, view.frame)
+            }
+
+            else -> Unit
+        }
+        scene?.content?.onEvent(active, event)
     }
 
     @Unsafe
@@ -108,67 +156,58 @@ private class SceneState(private val host: HostApi) {
             case None -> {}
         }
         closing = false
-        val fonts = FontCollection()
+        ready = false
+        val content = AppScene()
+        scene = Some(content)
         try {
-            context(model.theme) {
-                val content = UiHost(onRootError = { _, error -> throw error }) {
-                    content,
-                    _,
-                    event
-                    ->
-                    when (event) {
-                        case SceneConnected(val target) -> {
-                            window = Some(target)
-                            content
-                                .attach(
-                                    target,
-                                    { scope -> SceneRoot(this @SceneState, scope) },
-                                    fonts = Some(fonts)
-                                )
+            content.configure(language, view.theme == Theme.Dark, rtl)
+            connection = Some(
+                attachHarmonyWindow(
+                    host.loop, this,
+                    { app, target ->
+                        application = Some(app)
+                        window = Some(target)
+                        if (__DESKTOP__) app.setTouchAsMouse(target, true)
+                        @Unsafe {
+                            bindCurrent()
                         }
-
-                        else -> {}
+                        ready = true
                     }
-                }
-                connection = Some(
-                    attachHarmonyWindow(
-                        host.loop,
-                        content,
-                        { app, target ->
-                            application = Some(app)
-                            window = Some(target)
-                            @Unsafe {
-                                bindCurrent()
-                            }
+                ) { failure ->
+                    scene = None
+                    connection = None
+                    window = None
+                    application = None
+                    closing = false
+                    try {
+                        content.close()
+                    } catch (error: Throwable) {
+                        binding = None
+                        report(error, "teardown")
+                    }
+                    when (failure) {
+                        case Some(val error) -> {
+                            binding = None
+                            report(error, if (ready) "event loop" else "startup")
                         }
-                    ) { failure ->
-                        connection = None
-                        window = None
-                        application = None
-                        closing = false
-                        try {
-                            content.close()
-                        } finally {
-                            fonts.close()
-                        }
-                        when (failure) {
-                            case Some(val error) -> {
-                                binding = None;
-                                report(error)
-                            }
 
-                            case None ->
-                                if (binding != None) {
+                        case None ->
+                            if (binding != None) {
+                                try {
                                     @Unsafe {
                                         start()
                                     }
+                                } catch (error: Throwable) {
+                                    binding = None
+                                    report(error, "reconnect")
                                 }
-                        }
+                            }
                     }
-                )
-            }
+                }
+            )
         } catch (error: Throwable) {
-            fonts.close()
+            scene = None
+            content.close()
             throw error
         }
     }
@@ -192,15 +231,9 @@ private class SceneState(private val host: HostApi) {
 
             2 -> {
                 val value = input!!.cast<ViewState>().load()
-                model
-                    .configure(
-                        String.fromUtf8(value.language, value.languageLength),
-                        value.dark != 0
-                    )
-                layoutDirection.value = if (value.rtl != 0)
-                    LayoutDirection.Rtl
-                else
-                    LayoutDirection.Ltr
+                language = String.fromUtf8(value.language, value.languageLength)
+                rtl = value.rtl != 0
+                scene?.configure(language, value.dark != 0, rtl)
                 view = HarmonyViewState(
                     value.scale, foreground = value.foreground != 0, focused = value.focused != 0,
                     theme = if (value.dark != 0) Theme.Dark else Theme.Light,
@@ -213,7 +246,17 @@ private class SceneState(private val host: HostApi) {
                         None
                     else
                         Some(PhysicalSize(value.width, value.height)),
-                    reduceMotion = if (value.reduced < 0) None else Some(value.reduced != 0)
+                    reduceMotion = if (value.reduced < 0) None else Some(value.reduced != 0),
+                    frame = if (__DESKTOP__)
+                        Some(
+                            HarmonyFrameState(
+                                value.extended != 0, value.maximized != 0, value.fullscreen != 0,
+                                value.buttonRight, value.buttonTop, value.buttonWidth, value
+                                    .buttonHeight
+                            )
+                        )
+                    else
+                        None
                 )
                 if (window?.state == Some(WindowState.Open)) application?.update(window!!, view)
             }
@@ -286,6 +329,35 @@ private class SceneState(private val host: HostApi) {
                 input!!.cast<Int>().store(visible)
             }
 
+            8 -> {
+                val reply = input!!.cast<ServiceReply>().load()
+                if (!closing)
+                    application
+                        ?.reply(reply.id, reply.status, String.fromUtf8(reply.text, reply.length))
+            }
+
+            9 -> {
+                if (window?.state == Some(WindowState.Open) && !closing) {
+                    val mouse = input!!.cast<MouseInput>().load()
+                    application
+                        ?.dispatchMouse(
+                            window!!,
+                            HarmonyMouseInput(
+                                mouse.action, mouse.button, mouse.x, mouse.y, mouse.dx, mouse.dy,
+                                if (mouse.modifiers < 0) None else Some(mouse.modifiers)
+                            )
+                        )
+                }
+            }
+
+            10 -> {
+                val accepted = window?.state ==
+                    Some(WindowState.Open) &&
+                    !closing &&
+                    window!!.requestClose()
+                input!!.cast<Int>().store(if (accepted) 1 else 0)
+            }
+
             else -> throw IllegalArgumentException(Some("unknown scene operation"))
         }
     }
@@ -302,7 +374,7 @@ fun appInit(hostApi: Ptr<Unit>, outAppApi: Ptr<Unit>) {
                 }
                 1
             } catch (error: Throwable) {
-                scene.report(error)
+                scene.report(error, f"host operation ${operation}")
                 0
             }
         }, 2L, ForeignCallbackMode.Reusable

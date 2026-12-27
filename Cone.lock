@@ -4,10 +4,10 @@ format = 2
 root = "."
 purpose = "production"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop-hmos:0.1.0"
+root-coordinate = "scoop:scoop-hmos:0.1.1"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop-hmos:0.1.0"
+coordinate = "scoop:scoop-hmos:0.1.1"
 kind = "executable"
 dependencies = [
     "scoop:scoop.cli:0.1.1",
@@ -93,10 +93,10 @@ sha256 = "1f45e988e19dfb4fb5aeb4987eb5b76a447bff60e00de882bb3d29732705fd24"
 root = "."
 purpose = "test"
 target = "aarch64-apple-darwin"
-root-coordinate = "scoop:scoop-hmos:0.1.0"
+root-coordinate = "scoop:scoop-hmos:0.1.1"
 
 [[resolutions.nodes]]
-coordinate = "scoop:scoop-hmos:0.1.0"
+coordinate = "scoop:scoop-hmos:0.1.1"
 kind = "executable"
 dependencies = [
     "scoop:scoop.cli:0.1.1",

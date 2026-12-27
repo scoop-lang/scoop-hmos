@@ -1,6 +1,6 @@
 # scoop-hmos
 
-用 Scoop 编写的 HarmonyOS 工程工具，面向 macOS、Linux 和 Windows。它创建 `native-app` 工程，通过 Hvigor 构建 HAP，用 HDC 安装并启动应用。模板嵌入可执行文件。默认计数器使用 ArkTS 控件和 NAPI，`ui` 模板使用 Scoop 控件、shadcn 主题和 XComponent。
+用 Scoop 编写的 HarmonyOS 工程工具，面向 macOS、Linux 和 Windows。它创建 `native-app` 工程，通过 Hvigor 构建 HAP，用 HDC 安装并启动应用。模板嵌入可执行文件。默认计数器使用 ArkTS 和 NAPI。手机、平板与 2in1 桌面可使用 Scoop UI 宿主。
 
 ## 从源码运行
 
@@ -36,7 +36,7 @@ Windows 的主命令为 `sco`。在 PowerShell 中用 `sco build . --release -o 
 
 | 命令 | 行为 |
 | --- | --- |
-| `new <path> --group <group> [--name <name>] [--bundle-id <id>] [--template counter\|ui]` | 在不存在的目录创建应用。默认用目录名作为 Cone 名，用 `<group>.<name>` 作为 bundleName。 |
+| `new <path> --group <group> [--name <name>] [--bundle-id <id>] [--template counter\|ui\|desktop] [--label text] [--icon path]` | 在不存在的目录创建应用。默认用目录名作为 Cone 名，用 `<group>.<name>` 作为 bundleName。 |
 | `generate [input] [--project-dir path]` | 调用 PM 选择唯一的 native-app 成员，仅更新 `scoop.generated.ts`。 |
 | `build [input] [--profile debug\|release] [--no-sign]` | 默认 debug。运行 OHPM 和 Hvigor，成功后最后一行给出本次实际生成的 HAP 路径。 |
 | `run [input] [--profile debug\|release] [--no-sign] [--device id]` | 先构建，再用 HDC 安装和启动。缺省时须有且仅有一台设备在线。 |
@@ -70,10 +70,51 @@ scoop hmos build hello-ui --profile release --no-sign
 
 每次构建都会先运行 `default@BuildScoop`，通过内部命令 `hvigor-library` 将实际 SDK 的 native sysroot 传给 `scoop build`。产物按模式存放在 `entry/.scoop/<profile>`，动态库输出到 `entry/libs/arm64-v8a/libscoop_app.so`。Scoop 负责增量构建。失败会中断 Hvigor，阻止打包或安装旧产物。
 
-## 两种模板
+## 模板和桌面宿主
 
-- [counter](templates/counter) 用 ArkTS 呈现计数器。NAPI 桥接首次调用时加载共享库，经 `scoop_app_init` 获取应用函数表。Ability 重建时复用进程内的运行时。
-- [ui](templates/ui) 在 `src/app.scoop` 中定义组件，在 `src/host.scoop` 中管理 UiHost、Surface 和窗口连接。ArkTS 转发生命周期、焦点、布局、显示密度、键盘遮挡和按键。模块声明 `ohos.permission.VIBRATE` 用于文字选择触觉，HAP 同时包含 `libc++_shared.so`。
+| 模板 | 设备 | 应用入口 |
+| --- | --- | --- |
+| [counter](templates/counter) | phone、tablet | ArkTS 计数器通过 NAPI 调用 Scoop 共享库。 |
+| [ui](templates/ui) | phone、tablet | Scoop UI、shadcn 主题和 XComponent。默认保留触摸接触事件。 |
+| `desktop` | 2in1 | 复用 UI 宿主，支持浮窗、分屏、全屏和系统标题栏。显式启用单点触摸转鼠标。 |
+
+```sh
+scoop hmos new notes --group dev.example --template desktop --label "我的笔记"
+scoop hmos build notes --profile release --no-sign
+```
+
+`--label` 默认使用 Cone 名，`--icon path/to/icon.png` 接受 PNG 或 SVG。模板默认不申请权限。需要系统打印、联网、触觉反馈时，分别在 `new` 命令中添加 `--print`、`--internet`、`--vibrate`。在已有工程中直接修改 `entry/src/main/module.json5`。打开或保存单个文件可通过系统选择器完成，无需为父目录申请写入权限。
+
+`--extended-title` 仅用于 `desktop`，在页面加载完成后隐藏系统标题栏，保留系统按钮、拖动和双击手势。运行期间可用 `Window.setFrame` 切换。通过 `Window.frameMetrics` 读取逻辑坐标中的 `systemButtonArea`，并在 `WindowEvent.FrameChanged` 后更新布局。设备暂未返回按钮尺寸时该区域为 `None`，应用应保留适当的初始间距。放映用 `Window.requestFullscreen(true)`，退出放映用 `false`。宿主只还原自身改变的窗口状态，实际状态由 `Window.isFullscreen` 报告。
+
+### 复用 UI 宿主
+
+`ui` 和 `desktop` 使用同一套 [ArkTS、C++](templates/ui/hmos/entry/src/main) 和 [Scoop 宿主](templates/ui/src/host.scoop.in)。保留生成的 `hmos/` 与 `src/host.scoop`，用自己的 [AppScene](templates/ui/src/app.scoop.in) 替换 `src/app.scoop`。现有项目也可在构建目录用 `new` 生成这些文件再叠加应用资源，`--group` 对应 Scoop 包名。不要单独混用旧版 `AppApi.h` 或 `host.scoop`。
+
+- `AppScene()` 在连接时创建。提供 `content` 作为 `ApplicationHandler`（示例使用 `UiHost`），实现 `configure(language: String, dark: Boolean, rtl: Boolean)` 处理配置变化，在 `close()` 中关闭 UI、字体等资源。
+- `SceneConnected` 提供系统交付的 `Window`。宿主事先安装服务，随后绑定可替换的原生表面。窗口的实际关闭由 UIAbility 管理。收到 `WindowEvent.CloseRequested` 或 `ApplicationEvent.ExitRequested` 后，应用可确认是否保存。取消时保留窗口，接受时调用 `active.requestExit()`。
+- ArkUI 转发鼠标、轴和键盘事件。Ctrl 加字母或数字在输入法前处理，其余按键由输入法先处理。不要在应用内再合成触摸鼠标事件或重复提交键盘文本。
+- 事件处理已经位于 `attachHarmonyWindow` 管理的异步根中。用 `currentApplicationScope().launch` 启动子任务，并在关闭时取消。嵌套运行 `eventLoop().run` 会导致启动失败。
+- 异步启动、事件循环及清理失败会在页面显示占位提示。使用 `hdc shell hilog -T ScoopScene` 查看阶段、错误类别及可用的系统错误码。宿主不把异常原文、文档数据或文件路径放入公共日志。
+
+### 系统交互
+
+通过 `scoop.window.*` 使用下列接口。每个 UIAbility 同时接受一个系统请求。保存返回的会话，按 ID 匹配完成事件，收到事件后再发起下一次操作。窗口关闭和用户取消都会结束待处理的会话，迟到的答复会被忽略。
+
+| 操作 | 完成事件和结果 |
+| --- | --- |
+| `active.openFile`、`openFiles`、`saveFile`、`selectDirectory` | `FileDialogCompleted(id)`，读会话的 `result` 区分 `Accepted`、`Cancelled`、`Failed`。支持扩展名、初始目录和建议文件名。选择器不支持自定义标题。 |
+| `active.createMenu()`、`window.showPopup(menu, placement)` | `PopupCompleted(id, result)`，支持指针或矩形锚点、普通动作、单选和复选标记。禁用项不可选。仅支持平面菜单。使用完毕调用 `menu.close()`。 |
+| `window.printPdf(bytes)` | `PrintCompleted(id, result)`，`Presented` 表示系统已接收 PDF 并打开预览。实际打印由系统管理，任务结束后释放缓存文件。需要 `ohos.permission.PRINT`。 |
+
+```scoop
+val dialog = active.openFile(
+    DialogTarget.Owner(window),
+    OpenFileOptions(types = FileTypes.Extensions(["txt", "md"]))
+)
+```
+
+选择器返回获授权的路径，授权不延伸到父目录。保存选择器可能先创建空文件，应用仍须写入内容。对单文件授权的目标应先完成序列化，再用 `scoop.platform.fs` 的 `Path.replaceInPlace`，设定可接受的备份上限并处理恢复失败。这种写入不具备原子性。在应用自己可写的目录，可根据文件系统能力使用 `Path.writeAtomically`。手动取消会话后，系统选择器可能仍需用户关闭。
 
 ## 验证
 
@@ -84,22 +125,23 @@ scoop check . --tests --release
 scoop test . --release
 scoop build . --release -o target/scoop-hmos
 python3 tests/cli.py
+node --test tests/services.mjs
 scoop pm package . --check
 ```
 
-Cone 测试使用真实 PM。Python 测试在 macOS 和 Linux 用本地子进程模拟 SDK 及 HDC，检查参数、失败退出和安装顺序。实际打包与设备运行使用前面的 `build` 和 `run` 命令。
+Cone 测试使用真实 PM。Node 26 测试用模拟系统接口执行模板中的 ArkTS 服务代码，覆盖选择器、取消、窗口还原和打印缓存清理。Python 测试在 macOS 和 Linux 用本地子进程模拟 SDK 及 HDC，检查参数、失败退出和安装顺序。实际打包与设备运行使用前面的 `build` 和 `run` 命令。
 
 ## CI 与发布
 
-推送到 `main` 或提交 PR 时，[CI](.github/workflows/ci.yml) 使用最新正式提供的 Scoop 工具链检查格式、编译、运行测试并验证源码包。在 Linux、macOS 和 Windows 上运行 Cone 测试，并用新编译的 `scoop-hmos` 生成和更新两种模板。Linux 与 macOS 还会用模拟工具检查 OHPM、Hvigor 和 HDC 的调用。
+推送到 `main` 或提交 PR 时，[CI](.github/workflows/ci.yml) 使用最新正式提供的 Scoop 工具链检查格式、编译、运行测试并验证源码包。在 Linux、macOS 和 Windows 上运行 Cone 测试，并用新编译的 `scoop-hmos` 生成和更新三种模板。Linux 与 macOS 还会用模拟工具检查 OHPM、Hvigor 和 HDC 的调用。
 
 [Release](.github/workflows/release.yml) 复用 CI，校验标签与 `Cone.toml` 的组、包名及版本一致，并使用同一次构建的 `registry-candidate` 发布到 Scoop Registry。
 
-1. 在 [Actions 的 Release 页面](https://github.com/scoop-lang/scoop-hmos/actions/workflows/release.yml) 选择分支并手动输入 `scoop/scoop-hmos/v0.1.0` 这样的标签。手动运行只在模拟 S3 中预演上传和重试，不写入 R2。
+1. 在 [Actions 的 Release 页面](https://github.com/scoop-lang/scoop-hmos/actions/workflows/release.yml) 选择分支并手动输入 `scoop/scoop-hmos/v0.1.1` 这样的标签。手动运行只在模拟 S3 中预演上传和重试，不写入 R2。
 2. 确认 [Actions 变量](https://github.com/scoop-lang/scoop-hmos/settings/variables/actions) 中的 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 指向 Registry，并在 [Actions secrets](https://github.com/scoop-lang/scoop-hmos/settings/secrets/actions) 中填写 `R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。空值或 `REPLACE_ME` 会阻止发布。
 3. 仅在准备正式发布时，给验证过的提交打上与清单匹配的标签并推送。推送标签会触发实际上传，更新包索引和搜索目录。
 
 ```sh
-git tag scoop/scoop-hmos/v0.1.0
-git push origin refs/tags/scoop/scoop-hmos/v0.1.0
+git tag scoop/scoop-hmos/v0.1.1
+git push origin refs/tags/scoop/scoop-hmos/v0.1.1
 ```

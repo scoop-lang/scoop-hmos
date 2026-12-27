@@ -1,13 +1,14 @@
 package scoop.hmos
 
 import scoop.cli.*
+import scoop.collections.joinToString
 import scoop.compiler.*
 import scoop.json.*
 import scoop.platform.fs.*
 import scoop.text.*
 
 enum Template {
-    counter, ui
+    counter, ui, desktop
 }
 
 struct New(
@@ -25,10 +26,29 @@ struct New(
     val bundleId: String?,
     @CliOption(
         names = ["--template"],
-        help = "ArkTS counter or Scoop UI in an XComponent",
+        help = "ArkTS counter, mobile Scoop UI or 2in1 desktop",
         defaultText = "counter"
     )
-    val template: Template = Template.counter
+    val template: Template = Template.counter,
+    @CliOption(
+        names = ["--label"],
+        valueName = "LABEL",
+        help = "Application label (default: Cone name)"
+    )
+    val label: String? = None,
+    @CliOption(names = ["--icon"], valueName = "FILE", help = "Application icon (.png or .svg)")
+    val icon: String? = None,
+    @CliFlag(names = ["--internet"], help = "Request Internet access")
+    val internet: Boolean = false,
+    @CliFlag(names = ["--print"], help = "Request system printing access")
+    val printing: Boolean = false,
+    @CliFlag(names = ["--vibrate"], help = "Request vibration for selection feedback")
+    val vibrate: Boolean = false,
+    @CliFlag(
+        names = ["--extended-title"],
+        help = "Extend desktop content under native title buttons"
+    )
+    val extendedTitle: Boolean = false
 ) {
     @GenerateWith("scoop.cli", ["CliArguments<New>"])
     companion object : CliArguments<New>
@@ -58,31 +78,69 @@ fun create(options: New): Path {
                 "', use --bundle-id with 7–127 ASCII letters, " +
                 "digits, underscores and dots. Each segment starts with a letter"
         )
-    val ui = options.template == Template.ui
+    val desktop = options.template == Template.desktop
+    val ui = options.template != Template.counter
+    if (options.extendedTitle && !desktop) fail("--extended-title requires --template desktop")
+    val label = options.label ?: name
+    if (label.trim() == "") fail("--label must not be empty")
+    val icon = when (options.icon) {
+        case Some(val path) -> {
+            val file = absolute(path)
+            val lower = path.lowercaseAscii()
+            if (!file.isFile() || (!lower.endsWith(".png") && !lower.endsWith(".svg")))
+                fail("--icon requires a PNG or SVG file")
+            Some(file)
+        }
+
+        case None -> None
+    }
     val sources = if (ui) includeDir("../templates/ui") else includeDir("../templates/counter")
     val manifest = includeStr("../templates/Cone.toml.in")
         .replace("__GROUP__", group)
         .replace("__NAME__", name) +
         if (ui) includeStr("../templates/ui-dependencies.toml.inc") else ""
-    val permissions = if (ui)
-        "[\n      {\n        \"name\": \"ohos.permission.VIBRATE\"\n      }\n    ]"
+    val permissions = ArrayList<String>()
+    if (options.internet) permissions.add("INTERNET")
+    if (options.printing) permissions.add("PRINT")
+    if (options.vibrate) permissions.add("VIBRATE")
+    val requests = permissions.joinToString(", ") { "{\"name\": \"ohos.permission." + it + "\"}" }
+    val modes = if (desktop)
+        ",\n        \"supportWindowMode\": [\"fullscreen\", \"floating\", \"split\"]"
     else
-        "[]"
+        ""
+    val devices = if (desktop) "[\"2in1\"]" else "[\"phone\", \"tablet\"]"
     publishProject(directory) { root ->
         root.child("Cone.toml").writeNew(manifest)
         for (file in includeDir("../templates/common").files) {
             val relative = if (file.path == "gitignore.in") ".gitignore" else file.path
+            if (relative == "hmos/AppScope/resources/base/media/app_icon.svg" && icon != None) {
+                val ext = if (icon!!.decodeUtf8().lowercaseAscii().endsWith(".png"))
+                    ".png"
+                else
+                    ".svg"
+                val path = root.child(relative.removeSuffix(".svg") + ext)
+                path.parent!!.createDirectories()
+                val _ = icon!!.copyTo(path)
+                continue
+            }
             val text = String
                 .fromUtf8(file.bytes)
                 .replace("__GROUP__", group)
                 .replace("__NAME__", name)
                 .replace("__STL__", if (ui) "c++_shared" else "none")
-                .replace("__PERMISSIONS__", permissions)
+                .replace("__PERMISSIONS__", "[" + requests + "]")
+                .replace("__DEVICES__", devices)
+                .replace("__WINDOW_MODES__", modes)
                 .replace("__BUNDLE_ID__", bundle)
+                .replace("__LABEL_JSON__", Json.encodeToString(label))
             root.child(relative).writeNew(text)
         }
         for (file in sources.files) {
-            val content = String.fromUtf8(file.bytes).replace("__PACKAGE__", packageId)
+            val content = String
+                .fromUtf8(file.bytes)
+                .replace("__PACKAGE__", packageId)
+                .replace("__DESKTOP__", if (desktop) "true" else "false")
+                .replace("__EXTENDED_TITLE__", if (options.extendedTitle) "true" else "false")
             root.child(file.path.removeSuffix(".in")).writeNew(content)
         }
         root.child("hmos/scoop.local.json").writeNew(currentSettings())

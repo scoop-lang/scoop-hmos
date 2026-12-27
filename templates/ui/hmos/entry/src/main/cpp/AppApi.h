@@ -9,12 +9,21 @@ enum ScoopHostOperation {
   ScoopClose,
   ScoopKey,
   ScoopKeyboard,
-  ScoopKeyboardVisible
+  ScoopKeyboardVisible,
+  ScoopReply,
+  ScoopMouse,
+  ScoopRequestClose
 };
 typedef struct {
   void *loop, *environment;
   void (*report_error)(const uint8_t *, int64_t);
+  int32_t (*request)(void *, int32_t, int32_t, const uint8_t *, int64_t);
 } ScoopHostApi;
+typedef struct {
+  int32_t id, status;
+  const uint8_t *text;
+  int64_t length;
+} ScoopServiceReply;
 typedef struct {
   int32_t (*invoke)(int32_t operation, const void *input, void *context);
   void *context;
@@ -27,6 +36,8 @@ typedef struct {
   int32_t width, height, foreground, focused, dark, reduced, rtl;
   const uint8_t *language;
   int64_t languageLength;
+  int32_t extended, maximized, fullscreen;
+  double buttonRight, buttonTop, buttonWidth, buttonHeight;
 } ScoopView;
 typedef struct {
   uint32_t code;
@@ -38,4 +49,9 @@ typedef struct {
   int32_t state;
   double x, y, width, height;
 } ScoopKeyboardInput;
+typedef struct {
+  int32_t action, button;
+  double x, y, dx, dy;
+  int32_t modifiers;
+} ScoopMouseInput;
 #endif

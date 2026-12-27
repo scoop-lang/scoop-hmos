@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "app_name",
-      "value": "__NAME__"
+      "value": __LABEL_JSON__
     }
   ]
 }
