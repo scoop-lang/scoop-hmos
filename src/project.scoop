@@ -136,6 +136,10 @@ fun create(options: New): Path {
             root.child(relative).writeNew(text)
         }
         for (file in sources.files) {
+            if (!options.printing && file.path.endsWith("/HostPrint.ets")) {
+                root.child(file.path).writeNew(includeStr("../templates/printing-disabled.ets"))
+                continue
+            }
             val content = String
                 .fromUtf8(file.bytes)
                 .replace("__PACKAGE__", packageId)

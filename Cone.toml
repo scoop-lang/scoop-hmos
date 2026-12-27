@@ -14,6 +14,9 @@ description = "创建、构建和运行 Scoop HarmonyOS 应用，集成 Hvigor �
 categories = ["tools"]
 readme = "README.md"
 
+[build-dependencies]
+"scoop:scoop-cli-generator" = "0.1.0"
+
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"
 

@@ -10,6 +10,7 @@ import inputMethod from '@ohos.inputMethod';
 import { BusinessError } from '@ohos.base';
 
 export class HostWindow {
+  private desktop: boolean = __DESKTOP__;
   private native?: window.Window;
   private disposed: boolean = false;
   private focused: boolean = true;
@@ -38,7 +39,7 @@ export class HostWindow {
       this.native = native;
       this.focused = native.isFocused();
       native.on('windowEvent', this.windowChanged);
-      if (__DESKTOP__) {
+      if (this.desktop) {
         try {
           native.on('windowWillClose', this.willClose);
           this.watchesClose = true;
@@ -157,7 +158,7 @@ export class HostWindow {
     let status = window.WindowStatusType.UNDEFINED;
     let extended = false;
     let buttons: window.TitleButtonRect = { right: 0, top: 0, width: 0, height: 0 };
-    if (__DESKTOP__ && this.native) {
+    if (this.desktop && this.native) {
       try {
         status = this.native.getWindowStatus();
         extended = !this.native.getWindowDecorVisible();

@@ -83,7 +83,7 @@ scoop hmos new notes --group dev.example --template desktop --label "我的笔�
 scoop hmos build notes --profile release --no-sign
 ```
 
-`--label` 默认使用 Cone 名，`--icon path/to/icon.png` 接受 PNG 或 SVG。模板默认不申请权限。需要系统打印、联网、触觉反馈时，分别在 `new` 命令中添加 `--print`、`--internet`、`--vibrate`。在已有工程中直接修改 `entry/src/main/module.json5`。打开或保存单个文件可通过系统选择器完成，无需为父目录申请写入权限。
+`--label` 默认使用 Cone 名，`--icon path/to/icon.png` 接受 PNG 或 SVG。模板默认不申请权限。需要系统打印、联网、触觉反馈时，分别在 `new` 命令中添加 `--print`、`--internet`、`--vibrate`。已有工程可修改 `entry/src/main/module.json5`。后续启用打印时，还需用 [系统打印实现](templates/ui/hmos/entry/src/main/ets/HostPrint.ets) 替换 `entry/src/main/ets/HostPrint.ets`。打开或保存单个文件可通过系统选择器完成，无需为父目录申请写入权限。
 
 `--extended-title` 仅用于 `desktop`，在页面加载完成后隐藏系统标题栏，保留系统按钮、拖动和双击手势。运行期间可用 `Window.setFrame` 切换。通过 `Window.frameMetrics` 读取逻辑坐标中的 `systemButtonArea`，并在 `WindowEvent.FrameChanged` 后更新布局。设备暂未返回按钮尺寸时该区域为 `None`，应用应保留适当的初始间距。放映用 `Window.requestFullscreen(true)`，退出放映用 `false`。宿主只还原自身改变的窗口状态，实际状态由 `Window.isFullscreen` 报告。
 

@@ -7,8 +7,10 @@ import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../templates/ui/hmos/entry/src/main/ets/HostServices.ets',
-  import.meta.url), 'utf8').replace(/^import .+;$/gm, '').replace(/^export /gm, '');
+const directory = new URL('../templates/ui/hmos/entry/src/main/ets/', import.meta.url);
+const source = ['HostPrint.ets', 'HostServices.ets']
+  .map(name => readFileSync(new URL(name, directory), 'utf8'))
+  .join('\n').replace(/^import .+;$/gm, '').replace(/^export /gm, '');
 const script = stripTypeScriptTypes(source) + '\nHostServices';
 
 function fixture(overrides) {

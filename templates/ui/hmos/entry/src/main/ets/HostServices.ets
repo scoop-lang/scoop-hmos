@@ -3,8 +3,8 @@ import common from '@ohos.app.ability.common';
 import { UIContext } from '@ohos.arkui.UIContext';
 import { BusinessError } from '@ohos.base';
 import window from '@ohos.window';
-import print from '@ohos.print';
-import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
+import { fileUri, picker } from '@kit.CoreFileKit';
+import { printPdf } from './HostPrint';
 import { HostWindow } from './HostWindow';
 
 // Request codes shared with scoop.window and the native bridge.
@@ -104,10 +104,12 @@ export class HostServices {
         case Service.Menu:
           this.menu(id, data as string);
           return;
-        case Service.Print:
-          await this.printPdf(id, data as ArrayBuffer);
-          this.finish(id, 1);
+        case Service.Print: {
+          const shown = await printPdf(this.context, data as ArrayBuffer,
+            () => !this.disposed && this.active === id);
+          this.finish(id, shown ? 1 : -1);
           return;
+        }
         case Service.Exit:
           await this.context.terminateSelf();
           return;
@@ -190,35 +192,6 @@ export class HostServices {
       this.host.publish();
     } catch (failure) {
       console.warn(`ScoopScene window change ${kind} failed (${(failure as BusinessError).code})`);
-    }
-  }
-
-  private async printPdf(id: number, pdf: ArrayBuffer): Promise<void> {
-    let directory = '';
-    let path = '';
-    const cleanup = (): void => {
-      if (!directory) { return; }
-      fs.unlink(path).catch(() => {}).then(() => fs.rmdir(directory)).catch(() => {});
-    };
-    try {
-      directory = await fs.mkdtemp(this.context.cacheDir + '/scoop-print-');
-      path = directory + '/document.pdf';
-      const file = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
-      try {
-        if (await fs.write(file.fd, pdf) !== pdf.byteLength) {
-          throw new Error('Incomplete print data');
-        }
-      } finally {
-        await fs.close(file);
-      }
-      if (this.disposed || this.active !== id) { cleanup(); return; }
-      const task = await print.print([fileUri.getUriFromPath(path)], this.context);
-      task.on('succeed', cleanup);
-      task.on('fail', cleanup);
-      task.on('cancel', cleanup);
-    } catch (error) {
-      cleanup();
-      throw error as Error;
     }
   }
 }

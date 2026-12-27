@@ -68,6 +68,7 @@ private class ProjectTests {
                 if (ui) {
                     val host = path.child("src/host.scoop").readText()
                     assertTrue(entry.child("ets/HostServices.ets").isFile())
+                    assertFalse(entry.child("ets/HostPrint.ets").readText().contains("@ohos.print"))
                     assertFalse(host.contains("__DESKTOP__"))
                     assertTrue(
                         host
@@ -138,6 +139,9 @@ private class ProjectTests {
             assertEquals(2L, permissions.size)
             assertEquals("ohos.permission.INTERNET", permissions[0L].field("name").asString())
             assertEquals("ohos.permission.PRINT", permissions[1L].field("name").asString())
+            assertTrue(
+                host.child("entry/src/main/ets/HostPrint.ets").readText().contains("@ohos.print")
+            )
             val ability = host.child("entry/src/main/ets/entryability/EntryAbility.ets").readText()
             assertFalse(ability.contains("__EXTENDED_TITLE__"))
         }
