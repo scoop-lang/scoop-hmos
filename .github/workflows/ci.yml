@@ -31,7 +31,7 @@ jobs:
           - runner: ubuntu-26.04
             driver: scoop
             binary: scoop-hmos
-          - runner: xcode-27
+          - runner: macos-26
             driver: scoop
             binary: scoop-hmos
           - runner: windows-2025
