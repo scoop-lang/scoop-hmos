@@ -38,11 +38,12 @@ private class ProjectTests {
     }
 
     @Test
-    fun `the two templates use the appropriate native bridge and permissions`() {
+    fun `template devices, bridge and permissions match the requested host`() {
         withProjectRoot { root ->
-            for (ui in [false, true]) {
-                val template = if (ui) Template.ui else Template.counter
-                val path = root.child(if (ui) "UI 示例" else "Counter 示例")
+            for (template in [Template.counter, Template.ui, Template.desktop]) {
+                val desktop = template == Template.desktop
+                val ui = template != Template.counter
+                val path = root.child(if (desktop) "2in1 示例" else if (ui) "UI 示例" else "Counter 示例")
                 val options = New(path.decodeUtf8(), "dev.example", Some("counter"), None, template)
                 val hmos = create(options)
                 val manifest = path.child("Cone.toml").readText()
@@ -58,12 +59,33 @@ private class ProjectTests {
                 assertTrue(entry.child("cpp/bridge.cpp").isFile())
                 val module = Json.parse(entry.child("module.json5").readText()).field("module")
                 val permissions = module.field("requestPermissions")
-                assertEquals(if (ui) 1L else 0L, permissions.size)
-                if (ui)
-                    assertEquals(
-                        "ohos.permission.VIBRATE",
-                        permissions[0L].field("name").asString()
+                assertEquals(0L, permissions.size)
+                val devices = module.field("deviceTypes")
+                assertEquals(if (desktop) 1L else 2L, devices.size)
+                assertEquals(if (desktop) "2in1" else "phone", devices[0L].asString())
+                if (desktop)
+                    assertEquals(3L, module.field("abilities")[0L].field("supportWindowMode").size)
+                if (ui) {
+                    val host = path.child("src/host.scoop").readText()
+                    assertTrue(entry.child("ets/HostServices.ets").isFile())
+                    assertFalse(entry.child("ets/HostPrint.ets").readText().contains("@ohos.print"))
+                    assertFalse(host.contains("__DESKTOP__"))
+                    assertTrue(
+                        host
+                            .contains(
+                                if (desktop)
+                                    "if (true) app.setTouchAsMouse"
+                                else
+                                    "if (false) app.setTouchAsMouse"
+                            )
                     )
+                    assertTrue(
+                        entry.child("cpp/CMakeLists.txt").readText().contains("libhilog_ndk.z.so")
+                    )
+                    assertFalse(host.contains("primary.message"))
+                }
+                val packageInfo = Json.parse(hmos.child("entry/oh-package.json5").readText())
+                assertEquals("1.0.0", packageInfo.field("version").asString())
                 val stl = if (ui) "c++_shared" else "none"
                 assertTrue(
                     hmos.child("entry/build-profile.json5").readText().contains("-DOHOS_STL=" + stl)
@@ -86,6 +108,42 @@ private class ProjectTests {
                 assertEquals("user edit", source.readText())
                 assertEquals("my plugin", host.readText())
             }
+        }
+    }
+
+    @Test
+    fun `desktop labels are escaped, icon replaces the default and permissions are opt in`() {
+        withProjectRoot { root ->
+            val path = root.child("desktop")
+            val label = "中文 \"应用\""
+            val icon = root.child("icon.SVG")
+            icon.writeText("<svg/>")
+            val options = New(
+                path.decodeUtf8(), "dev.example", None, None, Template.desktop,
+                label = Some(label), icon = Some(icon.decodeUtf8()),
+                internet = true, printing = true, extendedTitle = true
+            )
+            assertFailsWith<ToolError> { create(options.{template: Template.ui}) }
+            assertFailsWith<ToolError> { create(options.{icon: Some("missing.png")}) }
+            assertFailsWith<ToolError> { create(options.{label: Some(" ")}) }
+            assertFalse(path.exists())
+            val host = create(options)
+            val base = host.child("AppScope/resources/base")
+            assertEquals("<svg/>", base.child("media/app_icon.svg").readText())
+            val config = Json.parse(base.child("element/string.json").readText())
+            assertEquals(label, config.field("string")[0L].field("value").asString())
+            val module = Json
+                .parse(host.child("entry/src/main/module.json5").readText())
+                .field("module")
+            val permissions = module.field("requestPermissions")
+            assertEquals(2L, permissions.size)
+            assertEquals("ohos.permission.INTERNET", permissions[0L].field("name").asString())
+            assertEquals("ohos.permission.PRINT", permissions[1L].field("name").asString())
+            assertTrue(
+                host.child("entry/src/main/ets/HostPrint.ets").readText().contains("@ohos.print")
+            )
+            val ability = host.child("entry/src/main/ets/entryability/EntryAbility.ets").readText()
+            assertFalse(ability.contains("__EXTENDED_TITLE__"))
         }
     }
 }

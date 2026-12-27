@@ -10,9 +10,13 @@ import inputMethod from '@ohos.inputMethod';
 import { BusinessError } from '@ohos.base';
 
 export class HostWindow {
+  private desktop: boolean = __DESKTOP__;
   private native?: window.Window;
   private disposed: boolean = false;
   private focused: boolean = true;
+  private watchesButtons: boolean = false;
+  private watchesStatus: boolean = false;
+  private watchesClose: boolean = false;
   private reduced: boolean = false;
   private x: number = 0;
   private y: number = 0;
@@ -29,15 +33,31 @@ export class HostWindow {
     accessibility.onAnimationReduceStateChange(this.reducedChanged);
     const context = this.ui.getHostContext();
     if (!context) { return; }
-    const native = await window.getLastWindow(context);
-    if (this.disposed) { return; }
-    this.native = native;
-    this.focused = native.isFocused();
-    native.on('windowEvent', this.windowChanged);
-    native.on('avoidAreaChange', this.avoidChanged);
-    native.on('keyboardDidShow', this.keyboardShown);
-    native.on('keyboardDidHide', this.keyboardHidden);
-    native.on('keyboardHeightChange', this.keyboardHeightChanged);
+    try {
+      const native = await window.getLastWindow(context);
+      if (this.disposed) { return; }
+      this.native = native;
+      this.focused = native.isFocused();
+      native.on('windowEvent', this.windowChanged);
+      if (this.desktop) {
+        try {
+          native.on('windowWillClose', this.willClose);
+          this.watchesClose = true;
+          native.on('windowStatusChange', this.desktopChanged);
+          this.watchesStatus = true;
+          native.on('windowTitleButtonRectChange', this.desktopChanged);
+          this.watchesButtons = true;
+        } catch {
+          // Layout changes still publish the latest frame on other window modes.
+        }
+      }
+      native.on('avoidAreaChange', this.avoidChanged);
+      native.on('keyboardDidShow', this.keyboardShown);
+      native.on('keyboardDidHide', this.keyboardHidden);
+      native.on('keyboardHeightChange', this.keyboardHeightChanged);
+    } catch (error) {
+      console.warn(`Window observation unavailable (${(error as BusinessError).code})`);
+    }
     this.publish();
   }
 
@@ -45,11 +65,18 @@ export class HostWindow {
     if (this.disposed) { return; }
     this.disposed = true;
     accessibility.offAnimationReduceStateChange(this.reducedChanged);
-    this.native?.off('windowEvent', this.windowChanged);
-    this.native?.off('avoidAreaChange', this.avoidChanged);
-    this.native?.off('keyboardDidShow', this.keyboardShown);
-    this.native?.off('keyboardDidHide', this.keyboardHidden);
-    this.native?.off('keyboardHeightChange', this.keyboardHeightChanged);
+    try {
+      this.native?.off('windowEvent', this.windowChanged);
+      if (this.watchesClose) { this.native?.off('windowWillClose', this.willClose); }
+      if (this.watchesStatus) { this.native?.off('windowStatusChange', this.desktopChanged); }
+      if (this.watchesButtons) { this.native?.off('windowTitleButtonRectChange', this.desktopChanged); }
+      this.native?.off('avoidAreaChange', this.avoidChanged);
+      this.native?.off('keyboardDidShow', this.keyboardShown);
+      this.native?.off('keyboardDidHide', this.keyboardHidden);
+      this.native?.off('keyboardHeightChange', this.keyboardHeightChanged);
+    } catch {
+      // Destroying the stage also destroys its window and event listeners.
+    }
     this.native = undefined;
   }
 
@@ -62,10 +89,14 @@ export class HostWindow {
     this.publishKeyboard();
   }
 
+  private willClose = async (): Promise<boolean> => {
+    return !this.disposed && bridge.requestClose();
+  };
+
   back(): boolean {
     if (this.disposed || !bridge.keyboardVisible()) { return false; }
     inputMethod.getController().hideTextInput().catch((error: BusinessError) => {
-      console.error(`Could not hide the input method: ${error.message}`);
+      console.error(`Could not hide the input method: ${error.code}`);
     });
     return true;
   }
@@ -80,6 +111,8 @@ export class HostWindow {
     if (event === window.WindowEventType.WINDOW_INACTIVE) { this.focused = false; }
     this.publish();
   };
+
+  private desktopChanged = (): void => { this.publish(); };
 
   private avoidChanged = (): void => { this.publish(); };
 
@@ -103,21 +136,43 @@ export class HostWindow {
     let bottom = 0;
     let right = 0;
     if (this.native && this.width > 0 && this.height > 0) {
-      const origin = this.native.getWindowProperties().windowRect;
-      for (const type of [window.AvoidAreaType.TYPE_SYSTEM, window.AvoidAreaType.TYPE_CUTOUT,
-        window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR]) {
-        const area = this.native.getWindowAvoidArea(type);
-        const t = this.overlap(area.topRect, origin);
-        const l = this.overlap(area.leftRect, origin);
-        const b = this.overlap(area.bottomRect, origin);
-        const r = this.overlap(area.rightRect, origin);
-        if (t.width > 0 && t.height > 0 && t.top <= this.y) { top = Math.max(top, t.height); }
-        if (l.width > 0 && l.height > 0 && l.left <= this.x) { left = Math.max(left, l.width); }
-        if (b.width > 0 && b.height > 0 && b.top + b.height >= this.y + this.height) { bottom = Math.max(bottom, b.height); }
-        if (r.width > 0 && r.height > 0 && r.left + r.width >= this.x + this.width) { right = Math.max(right, r.width); }
+      try {
+        const origin = this.native.getWindowProperties().windowRect;
+        for (const type of [window.AvoidAreaType.TYPE_SYSTEM, window.AvoidAreaType.TYPE_CUTOUT,
+          window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR]) {
+          const area = this.native.getWindowAvoidArea(type);
+          const t = this.overlap(area.topRect, origin);
+          const l = this.overlap(area.leftRect, origin);
+          const b = this.overlap(area.bottomRect, origin);
+          const r = this.overlap(area.rightRect, origin);
+          if (t.width > 0 && t.height > 0 && t.top <= this.y) { top = Math.max(top, t.height); }
+          if (l.width > 0 && l.height > 0 && l.left <= this.x) { left = Math.max(left, l.width); }
+          if (b.width > 0 && b.height > 0 && b.top + b.height >= this.y + this.height) { bottom = Math.max(bottom, b.height); }
+          if (r.width > 0 && r.height > 0 && r.left + r.width >= this.x + this.width) { right = Math.max(right, r.width); }
+        }
+      } catch {
+        // An area notification may race window destruction.
+        return;
+      }
+    }
+    let status = window.WindowStatusType.UNDEFINED;
+    let extended = false;
+    let buttons: window.TitleButtonRect = { right: 0, top: 0, width: 0, height: 0 };
+    if (this.desktop && this.native) {
+      try {
+        status = this.native.getWindowStatus();
+        extended = !this.native.getWindowDecorVisible();
+        // Unlike avoid areas, title-button coordinates are already in vp.
+        if (extended) { buttons = this.native.getTitleButtonRect(); }
+      } catch {
+        // Native button geometry is unavailable during some transitions.
       }
     }
     bridge.update({
+      extended: extended, maximized: status === window.WindowStatusType.MAXIMIZE,
+      fullscreen: status === window.WindowStatusType.FULL_SCREEN,
+      buttonRight: Math.max(0, buttons.right), buttonTop: Math.max(0, buttons.top),
+      buttonWidth: Math.max(0, buttons.width), buttonHeight: Math.max(0, buttons.height),
       scale: scale, textScale: config.fontSizeScale ?? 1, x: this.x, y: this.y,
       top: top / scale, left: left / scale, bottom: bottom / scale, right: right / scale,
       width: this.width, height: this.height, focused: this.focused,

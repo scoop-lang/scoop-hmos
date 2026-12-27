@@ -2,8 +2,9 @@
 #include "scoop_app.h"
 #include <ace/xcomponent/native_interface_xcomponent.h>
 #include <arkui/native_node_napi.h>
-#include <cstdio>
+#include <cstring>
 #include <dlfcn.h>
+#include <hilog/log.h>
 #include <napi/native_api.h>
 #include <native_window/external_window.h>
 #include <string>
@@ -16,39 +17,84 @@ OH_NativeXComponent *component = nullptr;
 OHNativeWindow *surface = nullptr;
 void *library = nullptr;
 bool attempted = false;
-std::string language, failure;
-ScoopView view{1, 1, 0, 0, 0, 0, 0, 0, -1, -1, 1, 1, 0, -1, 0, nullptr, 0};
+napi_ref services = nullptr;
+napi_env owner = nullptr;
+std::string language;
+ScoopView view{1, 1, 0, 0, 0, 0, 0, 0, -1, -1, 1, 1, 0, -1, 0, nullptr, 0,
+               0, 0, 0, 0, 0, 0, 0};
 
 napi_value undefined(napi_env env) {
   napi_value value = nullptr;
   napi_get_undefined(env, &value);
   return value;
 }
+int32_t request(void *environment, int32_t kind, int32_t id,
+                const uint8_t *bytes, int64_t size);
 void reportError(const uint8_t *bytes, int64_t length) {
-  failure.assign(reinterpret_cast<const char *>(bytes),
-                 static_cast<size_t>(length));
-  std::fwrite(bytes, 1, static_cast<size_t>(length), stderr);
-  std::fputc('\n', stderr);
+  // host.scoop supplies a phase, a fixed error category and an optional OS code.
+  // Never forward a dynamic loader error or exception text to the public log.
+  std::string reason(reinterpret_cast<const char *>(bytes), static_cast<size_t>(length));
+  OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0, "ScoopScene", "%{public}s", reason.c_str());
+  request(owner, 0, 0, bytes, length);
 }
-void throwText(napi_env env, const char *bytes, size_t length) {
-  napi_value message = nullptr, error = nullptr;
-  if (napi_create_string_utf8(env, bytes, length, &message) == napi_ok &&
-      napi_create_error(env, nullptr, message, &error) == napi_ok)
-    napi_throw(env, error);
-}
-bool send(napi_env env, int operation, const void *input = nullptr) {
-  if (!app.invoke || app.invoke(operation, input, app.context))
-    return true;
-  const auto message =
-      failure.empty() ? std::string("Scoop scene callback failed") : failure;
-  throwText(env, message.data(), message.size());
-  return false;
+bool send(napi_env, int operation, const void *input = nullptr) {
+  return !app.invoke || app.invoke(operation, input, app.context);
 }
 bool publishView(napi_env env) {
   view.language = reinterpret_cast<const uint8_t *>(language.data());
   view.languageLength = static_cast<int64_t>(language.size());
   return send(env, ScoopUpdate, &view);
 }
+// The Scoop and ArkUI loops share one UI thread. Values borrowed from Scoop
+// must be copied before the asynchronous system dialog outlives this call.
+int32_t request(void *environment, int32_t kind, int32_t id,
+                const uint8_t *bytes, int64_t size) {
+  auto env = static_cast<napi_env>(environment);
+  napi_handle_scope scope = nullptr;
+  if (!services || env != owner || size < 0 || napi_open_handle_scope(env, &scope) != napi_ok)
+    return 0;
+  napi_value fn = nullptr, args[3]{}, ignored = nullptr;
+  bool ok = napi_get_reference_value(env, services, &fn) == napi_ok &&
+            napi_create_int32(env, kind, &args[0]) == napi_ok &&
+            napi_create_int32(env, id, &args[1]) == napi_ok;
+  if (ok && kind == 4) {
+    void *out = nullptr;
+    ok = napi_create_arraybuffer(env, static_cast<size_t>(size), &out,
+                                 &args[2]) == napi_ok;
+    if (ok && size) std::memcpy(out, bytes, static_cast<size_t>(size));
+  } else if (ok) {
+    const char *text = size ? reinterpret_cast<const char *>(bytes) : "";
+    ok = napi_create_string_utf8(env, text, static_cast<size_t>(size), &args[2]) == napi_ok;
+  }
+  ok = ok && napi_call_function(env, undefined(env), fn, 3, args, &ignored) == napi_ok;
+  // A JS exception cannot cross a Scoop callback or leak into the next UI turn.
+  if (!ok) {
+    bool pending = false;
+    if (napi_is_exception_pending(env, &pending) == napi_ok && pending)
+      napi_get_and_clear_last_exception(env, &ignored);
+  }
+  napi_close_handle_scope(env, scope);
+  return ok ? 1 : 0;
+}
+napi_value reply(napi_env env, napi_callback_info info) {
+  size_t count = 3, length = 0;
+  napi_value args[3]{};
+  ScoopServiceReply data{};
+  if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok ||
+      count != 3 || napi_get_value_int32(env, args[0], &data.id) != napi_ok ||
+      napi_get_value_int32(env, args[1], &data.status) != napi_ok ||
+      napi_get_value_string_utf8(env, args[2], nullptr, 0, &length) != napi_ok) {
+    napi_throw_error(env, nullptr, "Invalid Scoop service reply");
+    return nullptr;
+  }
+  std::string text(length + 1, '\0');
+  if (napi_get_value_string_utf8(env, args[2], text.data(), text.size(), &length) != napi_ok)
+    return nullptr;
+  data.text = reinterpret_cast<const uint8_t *>(text.data());
+  data.length = static_cast<int64_t>(length);
+  return send(env, ScoopReply, &data) ? undefined(env) : nullptr;
+}
+
 bool initialize(napi_env env) {
   if (app.invoke)
     return true;
@@ -57,6 +103,7 @@ bool initialize(napi_env env) {
     return false;
   }
   attempted = true;
+  owner = env;
   uv_loop_t *loop = nullptr;
   if (napi_get_uv_event_loop(env, &loop) != napi_ok) {
     napi_throw_error(env, nullptr, "The Harmony UI loop is unavailable");
@@ -64,19 +111,16 @@ bool initialize(napi_env env) {
   }
   library = dlopen("libscoop_app.so", RTLD_NOW | RTLD_LOCAL);
   if (!library) {
-    napi_throw_error(env, nullptr, dlerror());
+    napi_throw_error(env, nullptr, "Cannot load Scoop application library");
     return false;
   }
   auto init = reinterpret_cast<decltype(&scoop_app_init)>(
       dlsym(library, "scoop_app_init"));
-  ScoopHostApi host{loop, env, reportError};
+  ScoopHostApi host{loop, env, reportError, request};
   ScoopAppError error{};
   if (!init || init(&host, &app, &error) != SCOOP_APP_INIT_OK) {
-    if (error.bytes)
-      throwText(env, reinterpret_cast<const char *>(error.bytes),
-                static_cast<size_t>(error.length));
-    else
-      napi_throw_error(env, nullptr, "Scoop initialization failed");
+    app = {};
+    napi_throw_error(env, nullptr, "Scoop initialization failed");
     return false;
   }
   return true;
@@ -96,17 +140,23 @@ void destroyed(OH_NativeXComponent *, void *) { releaseSurface(); }
 OH_NativeXComponent_Callback callbacks{created, created, destroyed, nullptr};
 
 napi_value connect(napi_env env, napi_callback_info info) {
-  size_t count = 1;
-  napi_value arg = nullptr;
+  size_t count = 2;
+  napi_value args[2]{};
   ArkUI_ContextHandle context = nullptr;
   if (!component ||
-      napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr) != napi_ok ||
-      count != 1 || OH_ArkUI_GetContextFromNapiValue(env, arg, &context)) {
+      napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok ||
+      count != 2 || OH_ArkUI_GetContextFromNapiValue(env, args[0], &context)) {
     napi_throw_error(env, nullptr, "Invalid XComponent context");
     return nullptr;
   }
   if (!initialize(env))
     return nullptr;
+  if (services) napi_delete_reference(env, services);
+  services = nullptr;
+  if (napi_create_reference(env, args[1], 1, &services) != napi_ok) {
+    napi_throw_error(env, nullptr, "Cannot retain Scoop service callback");
+    return nullptr;
+  }
   ScoopBinding binding{component, context, surface};
   return publishView(env) && send(env, ScoopBind, &binding) ? undefined(env)
                                                             : nullptr;
@@ -144,6 +194,13 @@ napi_value update(napi_env env, napi_callback_info info) {
       !number(env, object, "left", &next.left) ||
       !number(env, object, "bottom", &next.bottom) ||
       !number(env, object, "right", &next.right) ||
+      !boolean(env, object, "extended", &next.extended) ||
+      !boolean(env, object, "maximized", &next.maximized) ||
+      !boolean(env, object, "fullscreen", &next.fullscreen) ||
+      !number(env, object, "buttonRight", &next.buttonRight) ||
+      !number(env, object, "buttonTop", &next.buttonTop) ||
+      !number(env, object, "buttonWidth", &next.buttonWidth) ||
+      !number(env, object, "buttonHeight", &next.buttonHeight) ||
       !integer(env, object, "width", &next.width) ||
       !integer(env, object, "height", &next.height) ||
       !boolean(env, object, "focused", &next.focused) ||
@@ -178,12 +235,16 @@ napi_value activity(napi_env env, napi_callback_info info) {
 }
 napi_value unbind(napi_env env, napi_callback_info) {
   const bool success = send(env, ScoopUnbind);
+  if (services) napi_delete_reference(env, services);
+  services = nullptr;
   releaseSurface();
   component = nullptr;
   return success ? undefined(env) : nullptr;
 }
 napi_value close(napi_env env, napi_callback_info) {
   const bool success = send(env, ScoopClose);
+  if (services) napi_delete_reference(env, services);
+  services = nullptr;
   releaseSurface();
   component = nullptr;
   return success ? undefined(env) : nullptr;
@@ -204,6 +265,24 @@ napi_value key(napi_env env, napi_callback_info info) {
   }
   input.pressed = pressed;
   return send(env, ScoopKey, &input) ? undefined(env) : nullptr;
+}
+napi_value mouse(napi_env env, napi_callback_info info) {
+  size_t count = 7;
+  napi_value args[7]{};
+  ScoopMouseInput input{};
+  if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok ||
+      count != 7 ||
+      napi_get_value_int32(env, args[0], &input.action) != napi_ok ||
+      napi_get_value_int32(env, args[1], &input.button) != napi_ok ||
+      napi_get_value_double(env, args[2], &input.x) != napi_ok ||
+      napi_get_value_double(env, args[3], &input.y) != napi_ok ||
+      napi_get_value_double(env, args[4], &input.dx) != napi_ok ||
+      napi_get_value_double(env, args[5], &input.dy) != napi_ok ||
+      napi_get_value_int32(env, args[6], &input.modifiers) != napi_ok) {
+    napi_throw_error(env, nullptr, "Invalid Scoop pointer event");
+    return nullptr;
+  }
+  return send(env, ScoopMouse, &input) ? undefined(env) : nullptr;
 }
 napi_value keyboard(napi_env env, napi_callback_info info) {
   size_t count = 5;
@@ -229,6 +308,13 @@ napi_value keyboardVisible(napi_env env, napi_callback_info) {
   napi_get_boolean(env, visible != 0, &value);
   return value;
 }
+napi_value requestClose(napi_env env, napi_callback_info) {
+  int32_t intercepted = 0;
+  send(env, ScoopRequestClose, &intercepted);
+  napi_value result = nullptr;
+  napi_get_boolean(env, intercepted != 0, &result);
+  return result;
+}
 napi_value exports(napi_env env, napi_value object) {
   napi_value external = nullptr;
   if (napi_get_named_property(env, object, OH_NATIVE_XCOMPONENT_OBJ,
@@ -246,6 +332,8 @@ napi_value exports(napi_env env, napi_value object) {
     }
   }
   const napi_property_descriptor properties[] = {
+      {"requestClose", nullptr, requestClose, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"reply", nullptr, reply, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"connect", nullptr, connect, nullptr, nullptr, nullptr, napi_default,
        nullptr},
       {"update", nullptr, update, nullptr, nullptr, nullptr, napi_default,
@@ -256,6 +344,7 @@ napi_value exports(napi_env env, napi_value object) {
        nullptr},
       {"close", nullptr, close, nullptr, nullptr, nullptr, napi_default,
        nullptr},
+      {"mouse", nullptr, mouse, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"key", nullptr, key, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"keyboard", nullptr, keyboard, nullptr, nullptr, nullptr, napi_default,
        nullptr},

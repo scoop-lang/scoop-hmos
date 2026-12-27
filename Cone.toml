@@ -3,7 +3,7 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop-hmos"
-version = "0.1.0"
+version = "0.1.1"
 kind = "executable"
 license = "MIT OR Apache-2.0"
 authors = [{ name = "Scoop contributors", url = "https://github.com/scoop-lang" }]
@@ -13,6 +13,9 @@ keywords = ["harmonyos", "hvigor", "cli", "scoop"]
 description = "创建、构建和运行 Scoop HarmonyOS 应用，集成 Hvigor 和 HDC"
 categories = ["tools"]
 readme = "README.md"
+
+[build-dependencies]
+"scoop:scoop-cli-generator" = "0.1.0"
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"
