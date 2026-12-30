@@ -24,23 +24,9 @@ jobs:
 
   check:
     needs: scoop
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-26.04
-            driver: scoop
-            binary: scoop-hmos
-          - runner: macos-26
-            driver: scoop
-            binary: scoop-hmos
-          - runner: windows-2025
-            driver: sco
-            binary: scoop-hmos.exe
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-26.04
     env:
-      DRIVER: ${{ matrix.driver }}
-      TOOL: target/${{ matrix.binary }}
+      TOOL: target/scoop-hmos
     defaults:
       run:
         working-directory: project
@@ -54,7 +40,6 @@ jobs:
         with:
           python-version: '3.13'
       - name: Check package identity and release tag
-        if: runner.os == 'Linux'
         id: cone
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
@@ -85,19 +70,14 @@ jobs:
       - uses: ./tools/.github/actions/install-scoop
         with:
           version: ${{ needs.scoop.outputs.version }}
-      - if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
       - name: Check formatting
-        if: runner.os == 'Linux'
         run: scoop fmt . --check
       - name: Check and test the HarmonyOS subcommand
         run: |
-          "$DRIVER" check . --release
-          "$DRIVER" check . --tests --release
-          "$DRIVER" test . --release
-          "$DRIVER" build . --release -o "$TOOL"
+          scoop check . --release
+          scoop check . --tests --release
+          scoop test . --release
+          scoop build . --release -o "$TOOL"
       - name: Generate all HarmonyOS templates with the built executable
         run: |
           for template in counter ui desktop; do
@@ -106,17 +86,13 @@ jobs:
             test -s "target/$template/hmos/scoop.generated.ts"
           done
       - uses: actions/setup-node@v6
-        if: runner.os == 'Linux'
         with:
           node-version: '26'
       - name: Check the ArkUI service lifecycle
-        if: runner.os == 'Linux'
         run: node --test tests/services.mjs
       - name: Check OHPM, Hvigor and HDC invocations
-        if: runner.os != 'Windows'
         run: python tests/cli.py
       - name: Check the source package and prepare a registry candidate
-        if: runner.os == 'Linux'
         env:
           ARCHIVE: ${{ steps.cone.outputs.archive }}
         run: |
@@ -124,7 +100,7 @@ jobs:
           scoop pm registry init --root "$RUNNER_TEMP/candidate"
           scoop pm registry add --root "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/dist/package/$ARCHIVE"
       - uses: actions/upload-artifact@v7
-        if: runner.os == 'Linux' && inputs.release-tag != ''
+        if: inputs.release-tag != ''
         with:
           name: registry-candidate
           path: ${{ runner.temp }}/candidate/

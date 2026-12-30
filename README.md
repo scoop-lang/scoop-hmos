@@ -132,7 +132,7 @@ Cone 测试使用真实 PM。Node 26 测试用模拟系统接口执行模板中�
 
 ## CI 与发布
 
-推送到 `main` 或提交 PR 时，[CI](.github/workflows/ci.yml) 使用最新正式提供的 Scoop 工具链检查格式、编译、运行测试并验证源码包。在 Linux、macOS 和 Windows 上运行 Cone 测试，并用新编译的 `scoop-hmos` 生成和更新三种模板。Linux 与 macOS 还会用模拟工具检查 OHPM、Hvigor 和 HDC 的调用。
+推送到 `main` 或提交 PR 时，[CI](.github/workflows/ci.yml) 在 Linux x86-64 上使用最新正式提供的 Scoop 工具链检查格式、编译、运行 Cone 测试并验证源码包。CI 还会用新编译的 `scoop-hmos` 生成和更新三种模板，验证 ArkUI 服务生命周期，并用模拟工具检查 OHPM、Hvigor 和 HDC 的调用。
 
 [Release](.github/workflows/release.yml) 复用 CI，校验标签与 `Cone.toml` 的组、包名及版本一致，并使用同一次构建的 `registry-candidate` 发布到 Scoop Registry。
 
