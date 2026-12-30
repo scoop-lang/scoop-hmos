@@ -1,5 +1,7 @@
 package __PACKAGE__
 
+import scoop.getOrThrow
+import scoop.runCatching
 import scoop.window.*
 import scoop.window.asyncio.attachHarmonyWindow
 import scoop.window.hmos.*
@@ -8,8 +10,8 @@ import scoop.window.hmos.*
 private struct HostApi(
     val loop: Ptr<Unit>,
     val environment: Ptr<Unit>,
-    val reportError: FunPtr<(Ptr<UInt8>, Long) -> Unit>,
-    val request: FunPtr<(Ptr<Unit>, Int, Int, Ptr<UInt8>, Long) -> Int>
+    val reportError: FunPtr<(Ptr<UInt8>, Long) -> Unit !{}>,
+    val request: FunPtr<(Ptr<Unit>, Int, Int, Ptr<UInt8>, Long) -> Int !{}>
 )
 
 @CLayout
@@ -28,7 +30,7 @@ private struct MouseInput(
 
 @CLayout
 private struct SceneApi(
-    val invoke: FunPtr<(Int, Ptr<Unit>?, Ptr<Unit>) -> Int>,
+    val invoke: FunPtr<(Int, Ptr<Unit>?, Ptr<Unit>) -> Int !{}>,
     val context: Ptr<Unit>
 )
 
@@ -79,6 +81,26 @@ private struct KeyboardInput(
     val height: Double
 )
 
+// The ABI accepts only this fixed diagnostic vocabulary and numeric OS codes.
+// Exception messages can contain paths, document data or user input.
+private fun reportSceneError(host: HostApi, error: Throwable, phase: String) {
+    val primary = if (error is ResourceUseException) error.primaryFailure else error
+    val category = if (primary is WindowException)
+        f"window (${primary.nativeCode ?: 0L})"
+    else if (primary is IllegalArgumentException)
+        "invalid argument"
+    else if (primary is IllegalStateException) "invalid state" else "application error"
+    val message = phase + " / " + category
+    @Unsafe {
+        message
+            .withUtf8Bytes { bytes, length ->
+                @Unsafe {
+                    host.reportError(bytes, length)
+                }
+            }
+    }
+}
+
 private class SceneState(private val host: HostApi) : ApplicationHandler {
     private var scene: AppScene? = None
     private var language = ""
@@ -90,26 +112,6 @@ private class SceneState(private val host: HostApi) : ApplicationHandler {
     private var window: Window? = None
     private var application: HarmonyApplication? = None
     private var closing = false
-
-    // The ABI accepts only this fixed diagnostic vocabulary and numeric OS codes.
-    // Exception messages can contain paths, document data or user input.
-    fun report(error: Throwable, phase: String) {
-        val primary = if (error is ResourceUseException) error.primaryFailure else error
-        val category = if (primary is WindowException)
-            f"window (${primary.nativeCode ?: 0L})"
-        else if (primary is IllegalArgumentException)
-            "invalid argument"
-        else if (primary is IllegalStateException) "invalid state" else "application error"
-        val message = phase + " / " + category
-        @Unsafe {
-            message
-                .withUtf8Bytes { bytes, length ->
-                    @Unsafe {
-                        host.reportError(bytes, length)
-                    }
-                }
-        }
-    }
 
     private fun request(kind: Int, id: Int, data: Array<Byte>): Boolean {
         @Unsafe {
@@ -183,12 +185,12 @@ private class SceneState(private val host: HostApi) : ApplicationHandler {
                         content.close()
                     } catch (error: Throwable) {
                         binding = None
-                        report(error, "teardown")
+                        reportSceneError(host, error, "teardown")
                     }
                     when (failure) {
                         case Some(val error) -> {
                             binding = None
-                            report(error, if (ready) "event loop" else "startup")
+                            reportSceneError(host, error, if (ready) "event loop" else "startup")
                         }
 
                         case None ->
@@ -199,7 +201,7 @@ private class SceneState(private val host: HostApi) : ApplicationHandler {
                                     }
                                 } catch (error: Throwable) {
                                     binding = None
-                                    report(error, "reconnect")
+                                    reportSceneError(host, error, "reconnect")
                                 }
                             }
                     }
@@ -364,17 +366,18 @@ private class SceneState(private val host: HostApi) : ApplicationHandler {
 }
 
 @Unsafe
-fun appInit(hostApi: Ptr<Unit>, outAppApi: Ptr<Unit>) {
-    val scene = SceneState(hostApi.cast<HostApi>().load())
+fun appInit(hostApi: Ptr<Unit>, outAppApi: Ptr<Unit>) !{} {
+    val host = hostApi.cast<HostApi>().load()
+    val scene = runCatching { SceneState(host) }
     val callback = foreignCallback<(Int, Ptr<Unit>?, Ptr<Unit>) -> Int>(
         { operation: Int, input: Ptr<Unit>? ->
             try {
                 @Unsafe {
-                    scene.invoke(operation, input)
+                    scene.getOrThrow().invoke(operation, input)
                 }
                 1
             } catch (error: Throwable) {
-                scene.report(error, f"host operation ${operation}")
+                reportSceneError(host, error, f"host operation ${operation}")
                 0
             }
         }, 2L, ForeignCallbackMode.Reusable

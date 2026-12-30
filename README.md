@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-Scoop `0.1.0-alpha.7` 自带同名命令，会优先运行工具链内的版本，并拒绝安装同名子命令。在本仓库根目录执行以下命令，可以直接使用这里的实现。
+使用 Scoop 0.2.0-alpha.1。在本仓库根目录构建时，Scoop 会按清单自动准备 0.2.0 的命令行生成器。
 
 ```sh
 scoop build . --release -o target/scoop-hmos
@@ -12,8 +12,6 @@ hmos="$PWD/target/scoop-hmos"
 "$hmos" new ../counter --group dev.example
 "$hmos" generate ../counter
 ```
-
-在 Linux 上请使用 x86_64 工具链。当前 registry 中的 `scoop.cli` 和 `scoop.json` 0.1.1 均未声明 Linux ARM64 支持。这项限制只影响运行子命令的主机，应用仍构建为 HarmonyOS ARM64。
 
 创建工程不需要 HarmonyOS SDK。若已安装 HarmonyOS Command Line Tools，准备好 Scoop 目标资源后即可构建。也可以在创建工程前设置 `SCOOP_HMOS_HOME`，让 IDE 读取记录在本机配置中的路径。
 
@@ -138,11 +136,11 @@ Cone 测试使用真实 PM。Node 26 测试用模拟系统接口执行模板中�
 
 [Release](.github/workflows/release.yml) 复用 CI，校验标签与 `Cone.toml` 的组、包名及版本一致，并使用同一次构建的 `registry-candidate` 发布到 Scoop Registry。
 
-1. 在 [Actions 的 Release 页面](https://github.com/scoop-lang/scoop-hmos/actions/workflows/release.yml) 选择分支并手动输入 `scoop/scoop-hmos/v0.1.1` 这样的标签。手动运行只在模拟 S3 中预演上传和重试，不写入 R2。
+1. 在 [Actions 的 Release 页面](https://github.com/scoop-lang/scoop-hmos/actions/workflows/release.yml) 选择分支并手动输入 `scoop/scoop-hmos/v0.2.0` 这样的标签。手动运行只在模拟 S3 中预演上传和重试，不写入 R2。
 2. 确认 [Actions 变量](https://github.com/scoop-lang/scoop-hmos/settings/variables/actions) 中的 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 指向 Registry，并在 [Actions secrets](https://github.com/scoop-lang/scoop-hmos/settings/secrets/actions) 中填写 `R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。空值或 `REPLACE_ME` 会阻止发布。
 3. 仅在准备正式发布时，给验证过的提交打上与清单匹配的标签并推送。推送标签会触发实际上传，更新包索引和搜索目录。
 
 ```sh
-git tag scoop/scoop-hmos/v0.1.1
-git push origin refs/tags/scoop/scoop-hmos/v0.1.1
+git tag scoop/scoop-hmos/v0.2.0
+git push origin refs/tags/scoop/scoop-hmos/v0.2.0
 ```

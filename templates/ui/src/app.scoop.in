@@ -69,7 +69,7 @@ internal class AppScene : Closeable {
     val content = UiHost { ui, active, event ->
         when (event) {
             case SceneConnected(val target) -> {
-                context(model.theme) {
+                handle(Context(model.theme)) {
                     ui
                         .attach(
                             target, { scope -> SceneRoot(this @AppScene, scope) },
